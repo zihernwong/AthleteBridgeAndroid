@@ -163,6 +163,9 @@ class BookingRepositoryTest {
         for (path in mirrors(id)) {
             assertEquals(ts(newStart), fake.doc(path)!!["startAt"])
             assertEquals(ts(newStart), fake.doc(path)!!["StartAt"])
+            // A one-to-one booking has no confirmation maps, as both apps' recorded stories expect
+            assertEquals(null, fake.doc(path)!!["ClientConfirmations"])
+            assertEquals(null, fake.doc(path)!!["clientConfirmations"])
         }
     }
 
@@ -245,6 +248,36 @@ class BookingRepositoryTest {
         repo.confirmGroupBookingAsClient(id, "u1", coaches, clients).getOrThrow()
         for (p in groupMirrors(id)) assertEquals(p, "Pending Acceptance", fake.doc(p)!!["Status"])
 
+        repo.confirmGroupBookingAsClient(id, "u2", coaches, clients).getOrThrow()
+        for (p in groupMirrors(id)) assertEquals(p, "confirmed", fake.doc(p)!!["Status"])
+    }
+
+    @Test
+    fun `rescheduling a group booking needs every client to confirm the new time`() = runBlocking {
+        val id = newGroupBooking()
+        val coaches = listOf("c1", "c2")
+        val clients = listOf("u1", "u2")
+        repo.acceptGroupBookingAsCoach(id, "c1", 50.0, null, coaches, clients).getOrThrow()
+        repo.acceptGroupBookingAsCoach(id, "c2", 50.0, null, coaches, clients).getOrThrow()
+        repo.confirmGroupBookingAsClient(id, "u1", coaches, clients).getOrThrow()
+        repo.confirmGroupBookingAsClient(id, "u2", coaches, clients).getOrThrow()
+        for (p in groupMirrors(id)) assertEquals(p, "confirmed", fake.doc(p)!!["Status"])
+
+        val newStart = Date(start.time + 86_400_000)
+        repo.rescheduleBooking(
+            id, "c1", "u1", newStart, Date(newStart.time + 3_600_000),
+            otherCoachIds = listOf("c2"), otherClientIds = listOf("u2")
+        ).getOrThrow()
+        for (p in groupMirrors(id)) {
+            assertEquals(p, "Pending Acceptance", fake.doc(p)!!["Status"])
+            // Both casings: iOS reads ClientConfirmations
+            assertEquals(p, mapOf("u1" to false, "u2" to false), fake.doc(p)!!["ClientConfirmations"])
+            assertEquals(p, mapOf("u1" to false, "u2" to false), fake.doc(p)!!["clientConfirmations"])
+        }
+
+        // One client agreeing to the new time doesn't confirm it for the other
+        repo.confirmGroupBookingAsClient(id, "u1", coaches, clients).getOrThrow()
+        for (p in groupMirrors(id)) assertEquals(p, "Pending Acceptance", fake.doc(p)!!["Status"])
         repo.confirmGroupBookingAsClient(id, "u2", coaches, clients).getOrThrow()
         for (p in groupMirrors(id)) assertEquals(p, "confirmed", fake.doc(p)!!["Status"])
     }

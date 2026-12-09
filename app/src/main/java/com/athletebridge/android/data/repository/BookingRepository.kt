@@ -401,6 +401,11 @@ class BookingRepository @Inject constructor(
         mapOf("paymentStatus" to "paid", "PaymentStatus" to "paid")
     )
 
+    /**
+     * Moves a booking to a new time and back to "Pending Acceptance", where the clients confirm it. In a group
+     * booking every client's earlier confirmation was for the old time, so all of them are cleared in the same
+     * write (both casings); otherwise the first client to confirm the new time would confirm it for everyone.
+     */
     suspend fun rescheduleBooking(
         bookingId: String,
         coachId: String,
@@ -409,9 +414,8 @@ class BookingRepository @Inject constructor(
         newEnd: Date,
         otherCoachIds: List<String> = emptyList(),
         otherClientIds: List<String> = emptyList()
-    ): Result<Unit> = updateMirrors(
-        bookingId, listOf(coachId) + otherCoachIds, listOf(clientId) + otherClientIds,
-        mapOf(
+    ): Result<Unit> {
+        val updates = mutableMapOf<String, Any>(
             "startAt" to Timestamp(newStart),
             "endAt" to Timestamp(newEnd),
             "StartAt" to Timestamp(newStart),
@@ -419,7 +423,14 @@ class BookingRepository @Inject constructor(
             "status" to "Pending Acceptance",
             "Status" to "Pending Acceptance"
         )
-    )
+        if (otherCoachIds.isNotEmpty() || otherClientIds.isNotEmpty()) {
+            for (id in (listOf(clientId) + otherClientIds).filter { it.isNotBlank() }.distinct()) {
+                updates["clientConfirmations.$id"] = false
+                updates["ClientConfirmations.$id"] = false
+            }
+        }
+        return updateMirrors(bookingId, listOf(coachId) + otherCoachIds, listOf(clientId) + otherClientIds, updates)
+    }
 
     /** Coach's private session notes, mirrored to all three booking documents (matches iOS saveSessionNotes). */
     suspend fun saveSessionNotes(
