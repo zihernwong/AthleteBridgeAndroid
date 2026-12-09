@@ -40,6 +40,7 @@ import com.athletebridge.android.ui.coach.AvailabilityTemplateScreen
 import com.athletebridge.android.ui.coach.CoachDetailScreen
 import com.athletebridge.android.ui.coach.CoachHomeScreen
 import com.athletebridge.android.ui.coach.InputAwayTimeScreen
+import com.athletebridge.android.ui.feedback.FeedbackScreen
 import com.athletebridge.android.ui.payments.PaymentsScreen
 import com.athletebridge.android.ui.places.ClubAnnouncementsScreen
 import com.athletebridge.android.ui.places.ClubManagementScreen
@@ -278,12 +279,17 @@ fun MainAppScaffold(
             composable(Screen.Profile.route) {
                 ProfileScreen(
                     onLogout = { authViewModel.logout() },
-                    onBlockedUsers = { navController.navigate(Screen.BlockedUsers.route) }
+                    onBlockedUsers = { navController.navigate(Screen.BlockedUsers.route) },
+                    onSendFeedback = { navController.navigate(Screen.Feedback.route) }
                 )
             }
 
             composable(Screen.BlockedUsers.route) {
                 BlockedUsersScreen(onBack = { navController.popBackStack() })
+            }
+
+            composable(Screen.Feedback.route) {
+                FeedbackScreen(onBack = { navController.popBackStack() })
             }
 
             // Payments tab

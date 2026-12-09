@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 fun ProfileScreen(
     onLogout: () -> Unit = {},
     onBlockedUsers: () -> Unit = {},
+    onSendFeedback: () -> Unit = {},
     viewModel: ProfileViewModel = hiltViewModel(),
     paymentsViewModel: PaymentsViewModel = hiltViewModel()
 ) {
@@ -683,6 +684,15 @@ fun ProfileScreen(
                         Spacer(Modifier.width(8.dp))
                     }
                     Text("Save Profile", fontWeight = FontWeight.SemiBold)
+                }
+
+                OutlinedButton(
+                    onClick = onSendFeedback,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Feedback, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Send Feedback")
                 }
 
                 OutlinedButton(
