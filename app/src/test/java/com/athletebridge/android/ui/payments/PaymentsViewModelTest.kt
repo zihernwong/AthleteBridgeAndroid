@@ -9,6 +9,8 @@ import com.athletebridge.android.data.repository.BillingRepository
 import com.athletebridge.android.data.repository.BookingRepository
 import com.athletebridge.android.data.repository.CoachRepository
 import com.athletebridge.android.testutil.MainDispatcherRule
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -28,8 +30,9 @@ class PaymentsViewModelTest {
     private val coachRepo = mockk<CoachRepository>()
     private val billing = mockk<BillingRepository>(relaxed = true)
     private val activity = mockk<Activity>(relaxed = true)
+    private val signedIn = mockk<FirebaseAuth> { every { currentUser } returns mockk<FirebaseUser> { every { uid } returns "c1" } }
 
-    private fun vm() = PaymentsViewModel(bookingRepo, mockk(relaxed = true), coachRepo, mockk(relaxed = true), billing)
+    private fun vm(auth: FirebaseAuth = signedIn) = PaymentsViewModel(bookingRepo, mockk(relaxed = true), coachRepo, auth, billing)
 
     private fun b(id: String, status: String?, payment: String? = null) =
         BookingItem(id = id, status = status, paymentStatus = payment, rateUSD = 50.0)
@@ -79,12 +82,22 @@ class PaymentsViewModelTest {
     fun `subscribing explains billing errors in plain language`() {
         val product = mockk<ProductDetails> { every { productId } returns BillingRepository.PRODUCT_PRO }
         coEvery { billing.queryProducts() } returns listOf(product)
-        coEvery { billing.launchPurchaseFlow(any(), any()) } returns mockk<BillingResult> {
+        coEvery { billing.launchPurchaseFlow(any(), any(), any()) } returns mockk<BillingResult> {
             every { responseCode } returns BillingClient.BillingResponseCode.BILLING_UNAVAILABLE
         }
         val vm = vm()
         vm.subscribeTo(activity, BillingRepository.PRODUCT_PRO)
         assertTrue(vm.uiState.value.errorMessage!!.startsWith("Google Play billing isn't available"))
+        // The purchase is made for the signed-in coach, so only they get the plan
+        coVerify { billing.launchPurchaseFlow(activity, product, "c1") }
+    }
+
+    @Test
+    fun `subscribing while signed out asks to sign in instead of buying for nobody`() {
+        val vm = vm(auth = mockk { every { currentUser } returns null })
+        vm.subscribeTo(activity, BillingRepository.PRODUCT_PRO)
+        assertEquals("Sign in again to subscribe.", vm.uiState.value.errorMessage)
+        coVerify(exactly = 0) { billing.launchPurchaseFlow(any(), any(), any()) }
     }
 
     @Test

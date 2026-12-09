@@ -14,6 +14,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.resume
@@ -30,6 +31,18 @@ class BillingRepository @Inject constructor(
         const val PRODUCT_PRO = "coach_pro_monthly"
         /** Marks a coach tier that was granted by a Google Play subscription. */
         const val PLAY_SOURCE = "play"
+
+        private const val PREFS = "play_billing"
+        /** Coaches whose subscription this device's Play account has held. */
+        private const val KEY_HOLDERS = "subscription_holders"
+
+        /**
+         * The buyer id each purchase records (Play's obfuscatedAccountId): a SHA-256 of the coach's Firebase uid,
+         * since Play asks for a one-way hash rather than a raw account id. It tells one coach's purchases from
+         * another's when they share a device or a Google account.
+         */
+        fun accountIdFor(uid: String): String =
+            MessageDigest.getInstance("SHA-256").digest(uid.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
     private val _purchaseState = MutableStateFlow<PurchaseResult?>(null)
@@ -115,8 +128,8 @@ class BillingRepository @Inject constructor(
         }
     }
 
-    /** Launch the Google Play subscription purchase flow. */
-    suspend fun launchPurchaseFlow(activity: Activity, productDetails: ProductDetails): BillingResult {
+    /** Launch the Google Play subscription purchase flow for coach [uid]; the purchase records [accountIdFor] uid. */
+    suspend fun launchPurchaseFlow(activity: Activity, productDetails: ProductDetails, uid: String): BillingResult {
         if (!connect()) return BillingResult.newBuilder()
             .setResponseCode(BillingClient.BillingResponseCode.SERVICE_UNAVAILABLE)
             .build()
@@ -128,6 +141,7 @@ class BillingRepository @Inject constructor(
             .build()
         val params = BillingFlowParams.newBuilder()
             .setProductDetailsParamsList(listOf(productDetailsParams))
+            .setObfuscatedAccountId(accountIdFor(uid))
             .build()
         return billingClient.launchBillingFlow(activity, params)
     }
@@ -172,23 +186,38 @@ class BillingRepository @Inject constructor(
     }
 
     /**
-     * Sync the coach's tier with their Google Play subscriptions; returns true when the stored tier changed.
+     * Sync coach [uid]'s tier with the Google Play subscriptions on this device; returns true when the stored
+     * tier changed.
      *
-     * The highest active Play subscription wins. Tiers granted through Play are tagged
-     * `subscriptionSource = "play"`, and only those are dropped back to free once Play reports no active
-     * subscription — so coaches billed through the App Store or Stripe are never downgraded by an Android
-     * device. Nothing changes when Play can't be reached.
+     * Play answers for the device's Google account, not for the coach, so only purchases that recorded this
+     * coach as the buyer ([accountIdFor]) count: signing in on someone else's phone doesn't hand you their
+     * plan. Purchases made before Android recorded the buyer can't be attributed; they only confirm a Play
+     * tier the coach already has.
+     *
+     * The highest of the coach's subscriptions wins. Tiers granted through Play are tagged
+     * `subscriptionSource = "play"`; coaches billed through the App Store or Stripe are never lowered here.
+     * A Play tier drops back to free only on a device whose Play account held the coach's subscription and no
+     * longer does: anywhere else (a tablet on another Google account) finding no subscription proves nothing.
+     * Nothing changes when Play can't be reached.
      */
     suspend fun syncSubscriptionTierFromPlay(uid: String): Boolean {
         return try {
             val purchases = queryActiveSubscriptions() ?: return false
-            val playTier = purchases.flatMap { it.products }
-                .map { productToTier(it) }
-                .maxByOrNull { it.rank } ?: CoachTier.FREE
             val ref = firestore.collection("coaches").document(uid)
             val data = ref.get().await().data ?: return false
             val currentTier = (data["subscriptionTier"] as? String)?.lowercase() ?: CoachTier.FREE.value
             val fromPlay = data["subscriptionSource"] == PLAY_SOURCE
+
+            fun buyer(purchase: Purchase) = purchase.accountIdentifiers?.obfuscatedAccountId?.takeIf { it.isNotEmpty() }
+            fun tierOf(subscriptions: List<Purchase>) = subscriptions.flatMap { it.products }
+                .map { productToTier(it) }
+                .maxByOrNull { it.rank } ?: CoachTier.FREE
+            val accountId = accountIdFor(uid)
+            val playTier = tierOf(purchases.filter { buyer(it) == accountId })
+            val confirmedByUnattributed = fromPlay && currentTier != CoachTier.FREE.value &&
+                tierOf(purchases.filter { buyer(it) == null }).value == currentTier
+            if (playTier != CoachTier.FREE || confirmedByUnattributed) markHoldsSubscription(uid, true)
+
             when {
                 playTier != CoachTier.FREE -> {
                     if (fromPlay && currentTier == playTier.value) return false
@@ -197,8 +226,11 @@ class BillingRepository @Inject constructor(
                     ref.update(mapOf("subscriptionTier" to playTier.value, "subscriptionSource" to PLAY_SOURCE)).await()
                     true
                 }
-                fromPlay && currentTier != CoachTier.FREE.value -> {
+                confirmedByUnattributed -> false
+                // The subscription this device's Play account held for the coach has ended
+                fromPlay && currentTier != CoachTier.FREE.value && holdsSubscription(uid) -> {
                     ref.update(mapOf("subscriptionTier" to CoachTier.FREE.value, "subscriptionSource" to FieldValue.delete())).await()
+                    markHoldsSubscription(uid, false)
                     true
                 }
                 else -> false
@@ -206,5 +238,17 @@ class BillingRepository @Inject constructor(
         } catch (_: Exception) {
             false
         }
+    }
+
+    private val prefs by lazy { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+
+    /** Whether this device's Play account has held coach [uid]'s subscription, so its absence means it ended. */
+    internal fun holdsSubscription(uid: String): Boolean =
+        prefs.getStringSet(KEY_HOLDERS, emptySet()).orEmpty().contains(uid)
+
+    internal fun markHoldsSubscription(uid: String, holds: Boolean) {
+        val current = prefs.getStringSet(KEY_HOLDERS, emptySet()).orEmpty()
+        val updated = if (holds) current + uid else current - uid
+        if (updated != current) prefs.edit().putStringSet(KEY_HOLDERS, updated).apply()
     }
 }

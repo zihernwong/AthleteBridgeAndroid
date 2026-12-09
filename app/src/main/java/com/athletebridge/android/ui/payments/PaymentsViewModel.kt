@@ -155,8 +155,8 @@ class PaymentsViewModel @Inject constructor(
         }
     }
 
-    suspend fun launchPlayPurchase(activity: Activity, productDetails: ProductDetails): BillingResult {
-        return billingRepository.launchPurchaseFlow(activity, productDetails)
+    suspend fun launchPlayPurchase(activity: Activity, productDetails: ProductDetails, uid: String): BillingResult {
+        return billingRepository.launchPurchaseFlow(activity, productDetails, uid)
     }
 
     /**
@@ -166,6 +166,12 @@ class PaymentsViewModel @Inject constructor(
      */
     fun subscribeTo(activity: Activity, productId: String) {
         viewModelScope.launch {
+            // The purchase records who bought it, so the plan goes to this coach and nobody else on the device
+            val uid = auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            if (uid == null) {
+                _uiState.value = _uiState.value.copy(errorMessage = "Sign in again to subscribe.")
+                return@launch
+            }
             _uiState.value = _uiState.value.copy(isLoadingProducts = true, errorMessage = null)
 
             var product = _uiState.value.productDetails.firstOrNull { it.productId == productId }
@@ -184,7 +190,7 @@ class PaymentsViewModel @Inject constructor(
                 return@launch
             }
 
-            val result = billingRepository.launchPurchaseFlow(activity, product)
+            val result = billingRepository.launchPurchaseFlow(activity, product, uid)
             if (result.responseCode != BillingClient.BillingResponseCode.OK) {
                 _uiState.value = _uiState.value.copy(errorMessage = billingErrorMessage(result.responseCode))
             }
