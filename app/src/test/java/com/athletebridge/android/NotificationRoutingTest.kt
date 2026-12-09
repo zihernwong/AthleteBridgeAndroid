@@ -3,6 +3,7 @@ package com.athletebridge.android
 import com.athletebridge.android.service.NotificationService
 import com.athletebridge.android.ui.navigation.deepLinkRoute
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -127,5 +128,17 @@ class NotificationRoutingTest {
             assertEquals(type, "athletebridge://stringer_order_detail/o1", foreground(mapOf("type" to type, "stringerOrderId" to "o1")))
         }
         assertNull(foreground(mapOf("title" to "Hello")))
+    }
+
+    @Test
+    fun `chat pushes from someone you blocked are recognised`() {
+        val fromZed = mapOf("type" to "chat", "chatId" to "amy_zed", "messageId" to "m1", "recipientUid" to "amy")
+        assertTrue(NotificationService.isFromBlockedUser(fromZed, "amy", setOf("zed")))
+        assertFalse(NotificationService.isFromBlockedUser(fromZed, "amy", setOf("bob")))
+        assertFalse(NotificationService.isFromBlockedUser(fromZed, "amy", emptySet()))
+        // Only chat pushes name the sender; other pushes are never dropped
+        assertFalse(NotificationService.isFromBlockedUser(push("booking_request"), "amy", setOf("zed")))
+        // A chat id in an older format doesn't name both people
+        assertFalse(NotificationService.isFromBlockedUser(mapOf("chatId" to "legacy1"), "amy", setOf("legacy1")))
     }
 }

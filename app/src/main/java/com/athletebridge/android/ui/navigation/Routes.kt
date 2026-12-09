@@ -44,6 +44,7 @@ sealed class Screen(val route: String) {
     data object SubmitReview : Screen("submit_review")
     data object TournamentPartner : Screen("tournament_partner")
     data object Settings : Screen("settings")
+    data object BlockedUsers : Screen("blocked_users")
 
     // Stringing
     data object Stringing : Screen("stringing")

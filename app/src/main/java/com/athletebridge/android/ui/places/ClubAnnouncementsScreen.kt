@@ -16,6 +16,12 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.athletebridge.android.data.model.ClubAnnouncement
+import com.athletebridge.android.data.model.ReportTarget
+import com.athletebridge.android.data.model.ReportedContentType
+import com.athletebridge.android.ui.safety.SafetyDialogs
+import com.athletebridge.android.ui.safety.SafetyMenu
+import com.athletebridge.android.ui.safety.SafetyViewModel
+import com.athletebridge.android.ui.safety.rememberSafetyDialogState
 import com.athletebridge.android.data.repository.PlaceRepository
 import com.google.firebase.auth.FirebaseAuth
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -69,10 +75,15 @@ class ClubAnnouncementsViewModel @Inject constructor(
 fun ClubAnnouncementsScreen(
     placeId: String,
     onBack: () -> Unit,
-    viewModel: ClubAnnouncementsViewModel = hiltViewModel()
+    viewModel: ClubAnnouncementsViewModel = hiltViewModel(),
+    safetyViewModel: SafetyViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var showPostDialog by remember { mutableStateOf(false) }
+    val blockedIds by safetyViewModel.blockedUserIds.collectAsState()
+    val dialogs = rememberSafetyDialogState()
+    // Announcements posted by people you've blocked are hidden
+    val announcements = uiState.announcements.filterNot { it.createdBy in blockedIds }
 
     LaunchedEffect(placeId) { viewModel.load(placeId) }
 
@@ -99,7 +110,7 @@ fun ClubAnnouncementsScreen(
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
-        } else if (uiState.announcements.isEmpty()) {
+        } else if (announcements.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 Text("No announcements yet", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -109,8 +120,33 @@ fun ClubAnnouncementsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(uiState.announcements, key = { it.id }) { announcement ->
-                    AnnouncementCard(announcement)
+                items(announcements, key = { it.id }) { announcement ->
+                    val authorId = announcement.createdBy
+                    AnnouncementCard(
+                        announcement = announcement,
+                        menu = if (authorId == viewModel.currentUserId) null else {
+                            {
+                                SafetyMenu(
+                                    reportLabel = "Report announcement",
+                                    onReport = {
+                                        dialogs.report(
+                                            ReportTarget(
+                                                type = ReportedContentType.ANNOUNCEMENT,
+                                                reportedUserId = authorId,
+                                                contentPath = "placesToPlay/$placeId/announcements/${announcement.id}",
+                                                contentText = "${announcement.title}\n${announcement.body}"
+                                            )
+                                        )
+                                    },
+                                    // Older announcements may not record who posted them
+                                    blockName = if (authorId.isBlank()) null else "the author",
+                                    isBlocked = false,
+                                    onBlock = { dialogs.confirmBlock(authorId, "the author") },
+                                    onUnblock = {}
+                                )
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -125,13 +161,23 @@ fun ClubAnnouncementsScreen(
             }
         )
     }
+
+    SafetyDialogs(dialogs, safetyViewModel)
 }
 
 @Composable
-private fun AnnouncementCard(announcement: ClubAnnouncement) {
+private fun AnnouncementCard(announcement: ClubAnnouncement, menu: (@Composable () -> Unit)? = null) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(announcement.title, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    announcement.title,
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                menu?.invoke()
+            }
             Text(announcement.body, style = MaterialTheme.typography.bodyMedium)
             announcement.createdAt?.let { date ->
                 Text(

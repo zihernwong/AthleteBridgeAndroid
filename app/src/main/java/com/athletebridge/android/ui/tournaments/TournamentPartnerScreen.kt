@@ -20,7 +20,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.athletebridge.android.data.model.ReportTarget
+import com.athletebridge.android.data.model.ReportedContentType
 import com.athletebridge.android.data.model.UserSummary
+import com.athletebridge.android.ui.safety.SafetyDialogs
+import com.athletebridge.android.ui.safety.SafetyMenu
+import com.athletebridge.android.ui.safety.SafetyViewModel
+import com.athletebridge.android.ui.safety.rememberSafetyDialogState
 import com.athletebridge.android.ui.shared.AvatarView
 import com.athletebridge.android.ui.shared.ChipMultiSelect
 import com.athletebridge.android.ui.theme.LogoBlue
@@ -34,10 +40,13 @@ import java.util.*
 fun TournamentPartnerScreen(
     onBack: () -> Unit,
     onMessagePartner: (String) -> Unit,
-    viewModel: TournamentPartnerViewModel = hiltViewModel()
+    viewModel: TournamentPartnerViewModel = hiltViewModel(),
+    safetyViewModel: SafetyViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var showCreateDialog by remember { mutableStateOf(false) }
+    val blockedIds by safetyViewModel.blockedUserIds.collectAsState()
+    val dialogs = rememberSafetyDialogState()
 
     LaunchedEffect(Unit) {
         viewModel.loadData()
@@ -228,17 +237,38 @@ fun TournamentPartnerScreen(
                     Text("Partners Looking to Play", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                 }
 
-                val partners = uiState.matchingPartners
+                // People you've blocked aren't suggested as partners
+                val partners = uiState.matchingPartners.filterNot { it.id in blockedIds }
                 if (partners.isEmpty()) {
                     item {
                         Text("No one else is looking for a partner yet", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
                     }
                 } else {
                     items(partners, key = { it.id }) { partner ->
+                        val name = partner.name.ifBlank { "this player" }
                         PartnerCard(
                             partner = partner,
                             partnerInfo = tournament.participants[partner.id],
-                            onMessage = { onMessagePartner(partner.id) }
+                            onMessage = { onMessagePartner(partner.id) },
+                            menu = {
+                                SafetyMenu(
+                                    reportLabel = "Report $name",
+                                    onReport = {
+                                        dialogs.report(
+                                            ReportTarget(
+                                                type = ReportedContentType.USER,
+                                                reportedUserId = partner.id,
+                                                reportedUserName = partner.name,
+                                                contentPath = "tournaments/${tournament.id}"
+                                            )
+                                        )
+                                    },
+                                    blockName = name,
+                                    isBlocked = false,
+                                    onBlock = { dialogs.confirmBlock(partner.id, name) },
+                                    onUnblock = {}
+                                )
+                            }
                         )
                     }
                 }
@@ -256,13 +286,16 @@ fun TournamentPartnerScreen(
             }
         )
     }
+
+    SafetyDialogs(dialogs, safetyViewModel)
 }
 
 @Composable
 fun PartnerCard(
     partner: UserSummary,
     partnerInfo: com.athletebridge.android.data.model.TournamentParticipantInfo?,
-    onMessage: () -> Unit
+    onMessage: () -> Unit,
+    menu: (@Composable () -> Unit)? = null
 ) {
     Card(Modifier.fillMaxWidth()) {
         Row(
@@ -287,6 +320,7 @@ fun PartnerCard(
             IconButton(onClick = onMessage) {
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Message", tint = LogoGreen)
             }
+            menu?.invoke()
         }
     }
 }

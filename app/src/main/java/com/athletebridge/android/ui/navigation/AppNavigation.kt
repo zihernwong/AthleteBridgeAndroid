@@ -57,6 +57,7 @@ import com.athletebridge.android.ui.reviews.ReviewsScreen
 import com.athletebridge.android.ui.roster.ClientCoachRosterScreen
 import com.athletebridge.android.ui.roster.CoachClientRosterScreen
 import com.athletebridge.android.ui.roster.RosterPersonScreen
+import com.athletebridge.android.ui.safety.BlockedUsersScreen
 import com.athletebridge.android.ui.stringing.EditStringerScreen
 import com.athletebridge.android.ui.stringing.StringerDetailScreen
 import com.athletebridge.android.ui.stringing.StringerOrderDetailScreen
@@ -276,8 +277,13 @@ fun MainAppScaffold(
             // Profile tab
             composable(Screen.Profile.route) {
                 ProfileScreen(
-                    onLogout = { authViewModel.logout() }
+                    onLogout = { authViewModel.logout() },
+                    onBlockedUsers = { navController.navigate(Screen.BlockedUsers.route) }
                 )
+            }
+
+            composable(Screen.BlockedUsers.route) {
+                BlockedUsersScreen(onBack = { navController.popBackStack() })
             }
 
             // Payments tab

@@ -11,6 +11,8 @@ import com.athletebridge.android.AppRefreshBus
 import com.athletebridge.android.AthleteBridgeApplication
 import com.athletebridge.android.DeepLinkBus
 import com.athletebridge.android.MainActivity
+import com.athletebridge.android.data.model.otherParticipantFromChatId
+import com.athletebridge.android.data.repository.SafetyRepository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -21,8 +23,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
+@AndroidEntryPoint
 class NotificationService : FirebaseMessagingService() {
+
+    @Inject lateinit var safetyRepository: SafetyRepository
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
@@ -48,6 +55,16 @@ class NotificationService : FirebaseMessagingService() {
         Log.d(TAG, "=== onMessageReceived === from=${message.from}")
         Log.d(TAG, "  notification block: title=${message.notification?.title} body=${message.notification?.body}")
         Log.d(TAG, "  data payload: ${message.data}")
+
+        // Drop chat pushes from people the user has blocked. This runs only while the app is in the foreground:
+        // in the background Android shows pushes that carry a notification block without asking the app.
+        val recipientUid = FirebaseAuth.getInstance().currentUser?.uid
+        if (recipientUid != null &&
+            isFromBlockedUser(message.data, recipientUid, safetyRepository.lastKnownBlockedUserIds(recipientUid))
+        ) {
+            Log.d(TAG, "  dropped: chat push from a blocked user")
+            return
+        }
 
         val title = message.notification?.title ?: message.data["title"] ?: "AthleteBridge"
         val body = message.notification?.body ?: message.data["body"] ?: ""
@@ -195,6 +212,13 @@ class NotificationService : FirebaseMessagingService() {
                 else -> bookingId?.let { "athletebridge://accept_booking/$it" }
                     ?: (data["stringerOrderId"] ?: data["orderId"])?.let { "athletebridge://stringer_order_detail/$it" }
             }
+        }
+
+        /** Whether a push is a chat message from someone in [blockedUserIds] (read from the chat id's two uids). */
+        internal fun isFromBlockedUser(data: Map<String, String>, recipientUid: String, blockedUserIds: Set<String>): Boolean {
+            if (blockedUserIds.isEmpty()) return false
+            val chatId = data["chatId"] ?: return false
+            return otherParticipantFromChatId(chatId, recipientUid)?.let { it in blockedUserIds } == true
         }
 
         /** Saves the token to SharedPreferences so it survives a pre-login token refresh. */

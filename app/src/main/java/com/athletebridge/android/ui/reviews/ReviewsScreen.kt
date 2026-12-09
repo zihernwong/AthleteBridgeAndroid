@@ -16,7 +16,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.athletebridge.android.data.model.Coach
+import com.athletebridge.android.data.model.ReportTarget
+import com.athletebridge.android.data.model.ReportedContentType
 import com.athletebridge.android.data.model.ReviewItem
+import com.athletebridge.android.ui.safety.SafetyDialogs
+import com.athletebridge.android.ui.safety.SafetyMenu
+import com.athletebridge.android.ui.safety.SafetyViewModel
+import com.athletebridge.android.ui.safety.rememberSafetyDialogState
 import com.athletebridge.android.ui.theme.LogoGreen
 import java.text.SimpleDateFormat
 import java.util.*
@@ -25,9 +31,12 @@ import java.util.*
 @Composable
 fun ReviewsScreen(
     isCoach: Boolean,
-    viewModel: ReviewsViewModel = hiltViewModel()
+    viewModel: ReviewsViewModel = hiltViewModel(),
+    safetyViewModel: SafetyViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val blockedIds by safetyViewModel.blockedUserIds.collectAsState()
+    val dialogs = rememberSafetyDialogState()
 
     LaunchedEffect(isCoach) {
         viewModel.loadReviews(isCoach)
@@ -99,8 +108,36 @@ fun ReviewsScreen(
                     }
                 }
 
-                items(uiState.reviews, key = { it.id }) { review ->
-                    ReviewCard(review = review)
+                // Reviews by people you've blocked are hidden (the average above still counts them)
+                items(uiState.reviews.filterNot { it.reviewerId in blockedIds }, key = { it.id }) { review ->
+                    val reviewerId = review.reviewerId
+                    val canReport = isCoach && reviewerId.isNotBlank() && reviewerId != safetyViewModel.currentUserId
+                    ReviewCard(
+                        review = review,
+                        menu = if (!canReport) null else {
+                            {
+                                val name = review.reviewerName.ifBlank { "this reviewer" }
+                                SafetyMenu(
+                                    reportLabel = "Report review",
+                                    onReport = {
+                                        dialogs.report(
+                                            ReportTarget(
+                                                type = ReportedContentType.REVIEW,
+                                                reportedUserId = reviewerId,
+                                                reportedUserName = review.reviewerName,
+                                                contentPath = "reviews/${review.id}",
+                                                contentText = review.comment
+                                            )
+                                        )
+                                    },
+                                    blockName = name,
+                                    isBlocked = false,
+                                    onBlock = { dialogs.confirmBlock(reviewerId, name) },
+                                    onUnblock = {}
+                                )
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -121,6 +158,8 @@ fun ReviewsScreen(
             }
         )
     }
+
+    SafetyDialogs(dialogs, safetyViewModel)
 }
 
 @Composable
@@ -248,12 +287,13 @@ fun StarRow(rating: Int, maxStars: Int = 5) {
 }
 
 @Composable
-fun ReviewCard(review: ReviewItem) {
+fun ReviewCard(review: ReviewItem, menu: (@Composable () -> Unit)? = null) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(review.reviewerName, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 StarRow(rating = review.rating)
+                menu?.invoke()
             }
             if (review.comment.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))

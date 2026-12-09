@@ -21,3 +21,14 @@ data class ChatItem(
     val lastSenderId: String? = null,
     val unreadCount: Int = 0
 )
+
+/**
+ * The other person in a one-to-one chat, read from the chat id: both apps name a chat by its two participants'
+ * uids, sorted and joined with "_". Null if [chatId] isn't in that form or doesn't include [myUid].
+ */
+fun otherParticipantFromChatId(chatId: String, myUid: String?): String? {
+    if (myUid.isNullOrBlank()) return null
+    val parts = chatId.split('_')
+    if (parts.size != 2 || myUid !in parts) return null
+    return parts.firstOrNull { it != myUid }?.takeIf { it.isNotBlank() }
+}

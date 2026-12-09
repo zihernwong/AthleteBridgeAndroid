@@ -131,6 +131,11 @@ class AuthRepository @Inject constructor(
             // Delete userType document
             firestore.collection("userType").document(uid).delete().await()
 
+            // Delete the list of people this user blocked (reports they filed are kept for moderation)
+            try {
+                firestore.collection(SafetyRepository.BLOCKS).document(uid).delete().await()
+            } catch (_: Exception) {}
+
             // Delete Firebase Auth account (must be last — invalidates the session)
             user.delete().await()
 

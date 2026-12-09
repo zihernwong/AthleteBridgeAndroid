@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.athletebridge.android.ui.safety.SafetyViewModel
 import com.athletebridge.android.ui.theme.LogoBlue
 import com.athletebridge.android.ui.theme.LogoGreen
 import org.osmdroid.config.Configuration
@@ -31,9 +32,15 @@ fun ExploreMapScreen(
     onBack: () -> Unit,
     onPlaceDetail: (String) -> Unit,
     onCoachDetail: (String) -> Unit,
-    viewModel: ExploreMapViewModel = hiltViewModel()
+    viewModel: ExploreMapViewModel = hiltViewModel(),
+    safetyViewModel: SafetyViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    // Coaches you've blocked aren't shown on the map
+    val blockedIds by safetyViewModel.blockedUserIds.collectAsState()
+    val pins = remember(uiState.pins, blockedIds) {
+        uiState.pins.filterNot { it.type == MapPinType.COACH && it.id in blockedIds }
+    }
 
     LaunchedEffect(Unit) { viewModel.load() }
 
@@ -78,7 +85,7 @@ fun ExploreMapScreen(
                 },
                 update = { mapView ->
                     mapView.overlays.clear()
-                    for (pin in uiState.pins) {
+                    for (pin in pins) {
                         val marker = Marker(mapView).apply {
                             position = GeoPoint(pin.latitude, pin.longitude)
                             title = pin.title
@@ -102,9 +109,9 @@ fun ExploreMapScreen(
                         }
                         mapView.overlays.add(marker)
                     }
-                    if (uiState.pins.isNotEmpty()) {
-                        val lats = uiState.pins.map { it.latitude }
-                        val lons = uiState.pins.map { it.longitude }
+                    if (pins.isNotEmpty()) {
+                        val lats = pins.map { it.latitude }
+                        val lons = pins.map { it.longitude }
                         val box = BoundingBox(
                             lats.max() + 0.05, lons.max() + 0.05,
                             lats.min() - 0.05, lons.min() - 0.05
