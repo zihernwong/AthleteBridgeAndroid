@@ -287,7 +287,8 @@ abstract class ReadsFixtures(private val writer: String) {
                 val last = when (cp) { "messaged" -> s.str("message"); "replied" -> s.str("reply"); else -> null }
                 p.eq("$cp: $actor's chat preview", last, chat.lastMessage)
                 val sender = when (cp) { "messaged" -> "client"; "replied" -> "coach"; else -> null }
-                if (sender != null) p.eq("$cp: $actor sees the chat as unread", actor != sender, chat.unreadCount > 0)
+                // Before anyone writes there's nothing to read, though iOS stamps lastMessageAt when it opens the chat
+                p.eq("$cp: $actor sees the chat as unread", sender != null && actor != sender, chat.unreadCount > 0)
             }
             val messages = io { w.chats.observeMessages(chatId).first() }
             val texts = messages.map { it.text }

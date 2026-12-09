@@ -251,25 +251,30 @@ class ChatRepository @Inject constructor(
         val lastMessageTime = (data["lastMessageAt"] as? Timestamp)?.toDate()
             ?: (data["lastMessageTime"] as? Timestamp)?.toDate()
         val lastSenderId = data["lastSenderId"] as? String
+        val lastMessage = (data["lastMessageText"] as? String)
+            ?: (data["lastMessage"] as? String) // fallback for legacy
 
         // Unread = a message arrived after we last read the chat. Compare times rather than trusting
-        // lastSenderId: iOS never writes it, so it is missing or stale after an iOS reply. Our own sends
-        // set readBy.<us> in the same write as lastMessageAt, so they never count as unread.
+        // lastSenderId: older iOS builds never write it, so it is missing or stale after an iOS reply. Our own
+        // sends set readBy.<us> in the same write as lastMessageAt, so they never count as unread.
+        // iOS stamps lastMessageAt when it opens a new chat, before anyone writes (no sender, no text):
+        // with no message there's nothing to read.
+        val hasMessage = lastSenderId != null || !lastMessage.isNullOrEmpty()
         @Suppress("UNCHECKED_CAST")
         val readByMap = data["readBy"] as? Map<String, Any>
         val lastReadAt = (readByMap?.get(currentUid) as? Timestamp)?.toDate()
         val isUnread = when {
+            !hasMessage -> false
             lastReadAt != null -> lastMessageTime != null && lastMessageTime.after(lastReadAt)
-            // Never opened: unread if there's a message we didn't send ourselves
-            else -> (lastMessageTime != null || lastSenderId != null) && lastSenderId != currentUid
+            // Never opened: unread if the last message isn't ours
+            else -> lastSenderId != currentUid
         }
 
         return ChatItem(
             id = id,
             participantIds = participantIds,
             participantNames = emptyMap(), // Resolved later by ViewModel
-            lastMessage = (data["lastMessageText"] as? String)
-                ?: (data["lastMessage"] as? String), // fallback for legacy
+            lastMessage = lastMessage,
             lastMessageTime = lastMessageTime,
             lastSenderId = lastSenderId,
             unreadCount = if (isUnread) 1 else 0

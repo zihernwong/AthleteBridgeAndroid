@@ -103,6 +103,21 @@ class ChatRepositoryTest {
     }
 
     @Test
+    fun `a chat opened on iPhone before anyone writes is not unread`() = runBlocking {
+        // iOS creates the chat when it's opened, stamping lastMessageAt with no sender and no text
+        val opened = mapOf(
+            "participantRefs" to listOf(fake.ref("coaches/zed"), fake.ref("clients/amy")),
+            "createdAt" to later, "lastMessageText" to null, "lastMessageAt" to later
+        )
+        fake.seed("chats/amy_zed", opened)
+        assertEquals(0, chat("amy").unreadCount)
+        assertEquals(0, chat("zed").unreadCount)
+        // Nor once amy has read it on Android before that stamp
+        fake.seed("chats/amy_zed", opened + ("readBy" to mapOf("amy" to earlier)))
+        assertEquals(0, chat("amy").unreadCount)
+    }
+
+    @Test
     fun `iOS chats found through participantRefs list both participants once`() = runBlocking {
         fake.seed(
             "chats/amy_zed", mapOf(
