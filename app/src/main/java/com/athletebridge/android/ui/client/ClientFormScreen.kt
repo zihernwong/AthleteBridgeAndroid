@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.athletebridge.android.data.model.Coach
 import com.athletebridge.android.ui.coach.CoachViewModel
+import com.athletebridge.android.ui.safety.SafetyViewModel
 import com.athletebridge.android.ui.shared.AvatarView
 import com.athletebridge.android.ui.shared.ChipMultiSelect
 import com.athletebridge.android.ui.theme.LogoBlue
@@ -36,9 +37,12 @@ fun ClientFormScreen(
     onMyClubs: () -> Unit = {},
     onClubManagement: () -> Unit = {},
     onExploreMap: () -> Unit = {},
-    coachViewModel: CoachViewModel = hiltViewModel()
+    coachViewModel: CoachViewModel = hiltViewModel(),
+    safetyViewModel: SafetyViewModel = hiltViewModel()
 ) {
     val coachState by coachViewModel.uiState.collectAsState()
+    // Coaches you've blocked don't appear in suggestions or results
+    val blockedIds by safetyViewModel.blockedUserIds.collectAsState()
     var searchText by remember { mutableStateOf("") }
     var goals by remember { mutableStateOf("") }
     var selectedAvailability by remember { mutableStateOf(setOf<String>()) }
@@ -47,9 +51,9 @@ fun ClientFormScreen(
     val availabilityOptions = listOf("Morning", "Afternoon", "Evening")
 
     // Name suggestions
-    val suggestions = remember(searchText, coachState.coaches) {
+    val suggestions = remember(searchText, coachState.coaches, blockedIds) {
         if (searchText.length >= 1) {
-            coachState.coaches.map { it.name }
+            coachState.coaches.filterNot { it.id in blockedIds }.map { it.name }
                 .filter { it.lowercase().startsWith(searchText.trim().lowercase()) }
                 .take(6)
         } else emptyList()
@@ -231,7 +235,7 @@ fun ClientFormScreen(
             searchQuery = searchText,
             goals = goalsList,
             availability = selectedAvailability.toList()
-        )
+        ).filterNot { it.id in blockedIds }
 
         Column(modifier = Modifier.fillMaxSize()) {
             // Back button

@@ -24,8 +24,8 @@ android {
         applicationId = "com.AthleteBridge"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.6.2"
+        versionCode = 13
+        versionName = "1.6.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -60,6 +60,10 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    testOptions {
+        // android.util.Log and other framework stubs return defaults instead of throwing in JVM tests
+        unitTests.isReturnDefaultValues = true
     }
 }
 
@@ -126,8 +130,10 @@ dependencies {
 
     // Testing
     testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test.ext:junit:1.2.1")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
+    testImplementation("io.mockk:mockk:1.13.13")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
     androidTestImplementation(platform("androidx.compose:compose-bom:2025.01.01"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-tooling")
@@ -142,4 +148,11 @@ play {
     serviceAccountCredentials.set(rootProject.file("play-service-account.json"))
     track.set("alpha")
     defaultToAppBundles.set(true)
+}
+
+// Cross-platform contract tests (cross-platform/README.md). -PrecordCrossPlatform re-records this app's
+// fixtures; the shared folder is an input so fixtures synced from the iOS repo re-run the tests.
+tasks.withType<Test>().configureEach {
+    systemProperty("crossplatform.record", project.hasProperty("recordCrossPlatform").toString())
+    inputs.dir(rootProject.file("cross-platform")).withPropertyName("crossPlatform").optional()
 }

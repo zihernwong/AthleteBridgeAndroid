@@ -14,6 +14,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.athletebridge.android.data.model.Coach
+import com.athletebridge.android.data.model.ReportTarget
+import com.athletebridge.android.data.model.ReportedContentType
+import com.athletebridge.android.ui.safety.BlockedNotice
+import com.athletebridge.android.ui.safety.SafetyDialogs
+import com.athletebridge.android.ui.safety.SafetyMenu
+import com.athletebridge.android.ui.safety.SafetyViewModel
+import com.athletebridge.android.ui.safety.rememberSafetyDialogState
 import com.athletebridge.android.ui.shared.AvatarView
 import com.athletebridge.android.ui.theme.LogoBlue
 import com.athletebridge.android.ui.theme.LogoGreen
@@ -25,10 +32,14 @@ fun CoachDetailScreen(
     onBack: () -> Unit = {},
     onMessageCoach: (String) -> Unit = {},
     onBookCoach: (String) -> Unit = {},
-    coachViewModel: CoachViewModel = hiltViewModel()
+    coachViewModel: CoachViewModel = hiltViewModel(),
+    safetyViewModel: SafetyViewModel = hiltViewModel()
 ) {
     val uiState by coachViewModel.uiState.collectAsState()
     val coach = uiState.coaches.find { it.id == coachId }
+    val blockedIds by safetyViewModel.blockedUserIds.collectAsState()
+    val isBlocked = coachId in blockedIds
+    val dialogs = rememberSafetyDialogState()
 
     Scaffold(
         topBar = {
@@ -38,6 +49,30 @@ fun CoachDetailScreen(
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
+                },
+                actions = {
+                    if (coach != null && coach.id != safetyViewModel.currentUserId) {
+                        val name = coach.name.ifBlank { "this coach" }
+                        SafetyMenu(
+                            reportLabel = "Report profile",
+                            onReport = {
+                                dialogs.report(
+                                    ReportTarget(
+                                        type = ReportedContentType.USER,
+                                        reportedUserId = coach.id,
+                                        reportedUserName = coach.name,
+                                        contentPath = "coaches/${coach.id}",
+                                        contentText = coach.bio.orEmpty(),
+                                        contentImageURL = coach.photoURLString
+                                    )
+                                )
+                            },
+                            blockName = name,
+                            isBlocked = isBlocked,
+                            onBlock = { dialogs.confirmBlock(coach.id, name) },
+                            onUnblock = { safetyViewModel.unblock(coach.id, name) }
+                        )
+                    }
                 }
             )
         }
@@ -46,6 +81,15 @@ fun CoachDetailScreen(
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 if (uiState.isLoading) CircularProgressIndicator()
                 else Text("Coach not found")
+            }
+        } else if (isBlocked) {
+            // A blocked coach's profile is hidden, and you can't message or book them
+            Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+                BlockedNotice(
+                    text = "You blocked ${coach.name.ifBlank { "this coach" }}. Unblock them to see their profile.",
+                    actionLabel = "Unblock",
+                    onAction = { safetyViewModel.unblock(coach.id, coach.name.ifBlank { "Coach" }) }
+                )
             }
         } else {
             Column(
@@ -164,4 +208,6 @@ fun CoachDetailScreen(
             }
         }
     }
+
+    SafetyDialogs(dialogs, safetyViewModel)
 }

@@ -17,6 +17,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.athletebridge.android.data.model.PlayerToPlayWith
+import com.athletebridge.android.data.model.ReportTarget
+import com.athletebridge.android.data.model.ReportedContentType
+import com.athletebridge.android.ui.safety.SafetyDialogs
+import com.athletebridge.android.ui.safety.SafetyMenu
+import com.athletebridge.android.ui.safety.SafetyViewModel
+import com.athletebridge.android.ui.safety.rememberSafetyDialogState
 import com.athletebridge.android.ui.shared.AvatarView
 import com.athletebridge.android.ui.shared.ChipMultiSelect
 import com.athletebridge.android.ui.theme.LogoBlue
@@ -29,10 +35,15 @@ fun PlayersToPlayWithScreen(
     onMessagePlayer: (String) -> Unit,
     userName: String,
     photoURL: String?,
-    viewModel: PlayersToPlayWithViewModel = hiltViewModel()
+    viewModel: PlayersToPlayWithViewModel = hiltViewModel(),
+    safetyViewModel: SafetyViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
     var showListingSheet by remember { mutableStateOf(false) }
+    val blockedIds by safetyViewModel.blockedUserIds.collectAsState()
+    val dialogs = rememberSafetyDialogState()
+    // Players you've blocked are hidden
+    val players = uiState.filteredPlayers.filterNot { it.userId in blockedIds }
 
     LaunchedEffect(Unit) { viewModel.loadData() }
 
@@ -103,7 +114,7 @@ fun PlayersToPlayWithScreen(
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
-                } else if (uiState.filteredPlayers.isEmpty()) {
+                } else if (players.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(Icons.Default.People, contentDescription = null, modifier = Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -117,10 +128,33 @@ fun PlayersToPlayWithScreen(
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(uiState.filteredPlayers, key = { it.id }) { player ->
+                        items(players, key = { it.id }) { player ->
+                            val name = player.name.ifBlank { "this player" }
                             PlayerCard(
                                 player = player,
-                                onMessage = { onMessagePlayer(player.userId) }
+                                onMessage = { onMessagePlayer(player.userId) },
+                                menu = {
+                                    SafetyMenu(
+                                        reportLabel = "Report listing",
+                                        onReport = {
+                                            dialogs.report(
+                                                ReportTarget(
+                                                    type = ReportedContentType.PLAYER_LISTING,
+                                                    reportedUserId = player.userId,
+                                                    reportedUserName = player.name,
+                                                    contentPath = "playersToPlayWith/${player.id}",
+                                                    contentText = listOf(player.name, player.skillLevel, player.city)
+                                                        .filter { it.isNotBlank() }.joinToString(" · "),
+                                                    contentImageURL = player.photoURLString
+                                                )
+                                            )
+                                        },
+                                        blockName = if (player.userId.isBlank()) null else name,
+                                        isBlocked = false,
+                                        onBlock = { dialogs.confirmBlock(player.userId, name) },
+                                        onUnblock = {}
+                                    )
+                                }
                             )
                         }
                     }
@@ -144,10 +178,16 @@ fun PlayersToPlayWithScreen(
             }
         )
     }
+
+    SafetyDialogs(dialogs, safetyViewModel)
 }
 
 @Composable
-private fun PlayerCard(player: PlayerToPlayWith, onMessage: () -> Unit) {
+private fun PlayerCard(
+    player: PlayerToPlayWith,
+    onMessage: () -> Unit,
+    menu: (@Composable () -> Unit)? = null
+) {
     Card(Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.padding(16.dp),
@@ -179,6 +219,7 @@ private fun PlayerCard(player: PlayerToPlayWith, onMessage: () -> Unit) {
             IconButton(onClick = onMessage) {
                 Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Message", tint = LogoGreen)
             }
+            menu?.invoke()
         }
     }
 }

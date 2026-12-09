@@ -38,6 +38,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ProfileScreen(
     onLogout: () -> Unit = {},
+    onBlockedUsers: () -> Unit = {},
     viewModel: ProfileViewModel = hiltViewModel(),
     paymentsViewModel: PaymentsViewModel = hiltViewModel()
 ) {
@@ -682,6 +683,15 @@ fun ProfileScreen(
                         Spacer(Modifier.width(8.dp))
                     }
                     Text("Save Profile", fontWeight = FontWeight.SemiBold)
+                }
+
+                OutlinedButton(
+                    onClick = onBlockedUsers,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Block, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Blocked Users")
                 }
 
                 // Delete account error

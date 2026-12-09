@@ -5,6 +5,7 @@ import com.athletebridge.android.data.model.StringerOrder
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -55,19 +56,25 @@ class StringerRepository @Inject constructor(
                 "createdBy" to stringer.userId,           // iOS compatibility
                 "name" to stringer.name,
                 "strings" to stringer.strings,
-                "stringsOffered" to stringer.strings,     // iOS compatibility
-                "laborCost" to stringer.laborCost,
+                // iOS shows prices as typed text ("$15"); parsePrice reads either form back
+                "stringsOffered" to stringer.strings.mapValues { (_, price) -> priceText(price) },
+                "laborCost" to priceText(stringer.laborCost),
                 "meetupLocation" to stringer.meetupLocation,
                 "meetupLocationNames" to listOf(stringer.meetupLocation) // iOS compatibility
             )
             stringer.photoURLString?.let { data["photoURLString"] = it }
             stringer.meetupCoordinates?.let { data["meetupCoordinates"] = it }
 
+            // iOS lists stringers newest first by createdAt; older iOS builds drop a profile without one
             val id = if (stringer.id.isBlank()) {
-                val ref = firestore.collection("stringers").add(data).await()
-                ref.id
+                data["createdAt"] = FieldValue.serverTimestamp()
+                firestore.collection("stringers").add(data).await().id
             } else {
-                firestore.collection("stringers").document(stringer.id).set(data).await()
+                val ref = firestore.collection("stringers").document(stringer.id)
+                // Profiles saved before Android wrote createdAt get one on their next edit
+                if (ref.get().await().get("createdAt") == null) data["createdAt"] = FieldValue.serverTimestamp()
+                // Merge: keep what this form doesn't edit (iOS meetup locations, isVerified, createdAt)
+                ref.set(data, SetOptions.merge()).await()
                 stringer.id
             }
             Result.success(id)
@@ -98,6 +105,7 @@ class StringerRepository @Inject constructor(
                 "stringerUserId" to stringerUserId,
                 "stringerName" to stringerName,
                 "buyerId" to buyerId,      "clientId" to buyerId,       // iOS compatibility
+                "createdBy" to buyerId,                                  // current iOS reads the buyer from createdBy
                 "buyerName" to buyerName,  "clientName" to buyerName,   // iOS compatibility
                 "racketName" to racketName,
                 "hasOwnString" to hasOwnString,
@@ -107,7 +115,8 @@ class StringerRepository @Inject constructor(
                 "tension" to tension,
                 "stringCost" to stringCost,
                 "laborCost" to laborCost,
-                "orderTotal" to "$${String.format("%.2f", orderTotal)}", // iOS compatibility (stores as "$x.xx")
+                // iOS compatibility (stores as "$x.xx"); Locale.US so a European phone doesn't write "$22,50"
+                "orderTotal" to "$${String.format(java.util.Locale.US, "%.2f", orderTotal)}",
                 "status" to "placed",
                 "createdAt" to FieldValue.serverTimestamp()
             )
@@ -131,16 +140,19 @@ class StringerRepository @Inject constructor(
         }
     }
 
+    /** A buyer's orders: Android writes buyerId, older iOS builds wrote clientId, current iOS writes createdBy. */
     suspend fun fetchOrdersForBuyer(buyerId: String): List<StringerOrder> {
-        return try {
-            val snapshot = firestore.collection("stringerOrders")
-                .whereEqualTo("buyerId", buyerId).get().await()
-            snapshot.documents.mapNotNull { doc ->
-                doc.data?.let { parseOrder(doc.id, it) }
-            }
-        } catch (e: Exception) {
-            emptyList()
+        val seen = mutableSetOf<String>()
+        val orders = mutableListOf<StringerOrder>()
+        for (field in listOf("buyerId", "clientId", "createdBy")) {
+            try {
+                firestore.collection("stringerOrders").whereEqualTo(field, buyerId).get().await()
+                    .documents.forEach { doc ->
+                        if (seen.add(doc.id)) doc.data?.let { orders.add(parseOrder(doc.id, it)) }
+                    }
+            } catch (_: Exception) {}
         }
+        return orders
     }
 
     suspend fun fetchOrder(orderId: String): StringerOrder? {
@@ -165,6 +177,10 @@ class StringerRepository @Inject constructor(
             Result.failure(e)
         }
     }
+
+    /** "$15" or "$12.50", the way iOS stores typed prices. */
+    private fun priceText(amount: Double): String =
+        if (amount == Math.rint(amount)) "$" + amount.toLong() else "$" + String.format(java.util.Locale.US, "%.2f", amount)
 
     /** Parses a price value that may be a Number (Android) or a "$10" String (iOS). */
     private fun parsePrice(value: Any?): Double = when (value) {
@@ -210,8 +226,8 @@ class StringerRepository @Inject constructor(
             stringerId = data["stringerId"] as? String ?: "",
             stringerUserId = data["stringerUserId"] as? String ?: "",
             stringerName = data["stringerName"] as? String ?: "",
-            // iOS uses "clientId"/"clientName"; Android uses "buyerId"/"buyerName"
-            buyerId = data["clientId"] as? String ?: data["buyerId"] as? String ?: "",
+            // Older iOS: "clientId"/"clientName"; Android: "buyerId"/"buyerName"; current iOS: "createdBy"/"buyerName"
+            buyerId = data["clientId"] as? String ?: data["buyerId"] as? String ?: data["createdBy"] as? String ?: "",
             buyerName = data["clientName"] as? String ?: data["buyerName"] as? String ?: "",
             racketName = data["racketName"] as? String ?: "",
             hasOwnString = data["hasOwnString"] as? Boolean ?: false,
