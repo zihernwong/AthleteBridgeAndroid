@@ -24,8 +24,8 @@ android {
         applicationId = "com.AthleteBridge"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "1.6.6"
+        versionCode = 14
+        versionName = "1.6.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
