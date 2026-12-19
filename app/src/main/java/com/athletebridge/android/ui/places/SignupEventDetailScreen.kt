@@ -156,12 +156,7 @@ fun SignupEventDetailScreen(
                 },
                 actions = {
                     // Share the public sign-up link (works without the app), as on iOS and the web admin
-                    uiState.event?.let { event ->
-                        val context = androidx.compose.ui.platform.LocalContext.current
-                        IconButton(onClick = { context.startActivity(shareEventIntent(event)) }) {
-                            Icon(Icons.Default.Share, contentDescription = "Share sign-up link")
-                        }
-                    }
+                    uiState.event?.let { event -> ShareEventMenu(event) }
                 }
             )
         }
@@ -467,6 +462,61 @@ internal fun shareEventText(event: SignupEvent): String = buildString {
         append("\n").append(if (left == 0) "Full — join the waitlist in the app" else "$left of ${event.maxSignups} spots left")
     }
     append("\nSign up: ").append(event.shareURL)
+}
+
+/** Post text for Facebook: the share text without the link (Facebook attaches the link as a preview card). */
+internal fun facebookPostText(event: SignupEvent): String =
+    shareEventText(event).lines().filterNot { it.startsWith("Sign up: ") }.joinToString("\n")
+
+/** Facebook's share dialog with the event's sign-up link attached (timeline, a page or a group). */
+internal fun facebookShareUrl(event: SignupEvent): String =
+    "https://www.facebook.com/sharer/sharer.php?u=" + java.net.URLEncoder.encode(event.shareURL, "UTF-8")
+
+/**
+ * Share menu: Facebook (Facebook won't prefill a post, so the text is copied to paste in, then its share
+ * dialog opens with the link and the event's preview), the phone's share sheet, or copy the link.
+ */
+@Composable
+private fun ShareEventMenu(event: SignupEvent) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    fun copy(label: String, text: String) {
+        val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+        cm?.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
+    }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(Icons.Default.Share, contentDescription = "Share sign-up link")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text("Share on Facebook") },
+                onClick = {
+                    open = false
+                    copy("Post text", facebookPostText(event))
+                    android.widget.Toast.makeText(context, "Post text copied — paste it into your Facebook post", android.widget.Toast.LENGTH_LONG).show()
+                    try {
+                        androidx.browser.customtabs.CustomTabsIntent.Builder().build()
+                            .launchUrl(context, android.net.Uri.parse(facebookShareUrl(event)))
+                    } catch (e: android.content.ActivityNotFoundException) {
+                        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(facebookShareUrl(event))))
+                    }
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Share…") },
+                onClick = { open = false; context.startActivity(shareEventIntent(event)) }
+            )
+            DropdownMenuItem(
+                text = { Text("Copy link") },
+                onClick = {
+                    open = false
+                    copy("Sign-up link", event.shareURL)
+                    android.widget.Toast.makeText(context, "Link copied", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
+    }
 }
 
 private fun shareEventIntent(event: SignupEvent): android.content.Intent =

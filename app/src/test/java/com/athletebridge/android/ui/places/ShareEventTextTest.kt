@@ -31,4 +31,20 @@ class ShareEventTextTest {
         assertTrue(text.contains("Full — join the waitlist in the app"))
         assertTrue(!text.contains("per player"))
     }
+
+    @Test
+    fun `facebook post text leaves the link to Facebook's preview card`() {
+        assertEquals(
+            "Sunday Doubles · Sun, Dec 20 at 7:00 PM\nBayview Badminton Club\n$10.00 per player\n3 of 8 spots left",
+            facebookPostText(event())
+        )
+    }
+
+    @Test
+    fun `facebook share dialog gets the encoded sign-up link`() {
+        assertEquals(
+            "https://www.facebook.com/sharer/sharer.php?u=https%3A%2F%2Fathletesbridge.com%2Fsignup%2F%3Fevent%3Dabc123",
+            facebookShareUrl(event())
+        )
+    }
 }
