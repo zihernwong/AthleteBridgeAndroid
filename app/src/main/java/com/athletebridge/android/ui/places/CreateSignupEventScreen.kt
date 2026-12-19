@@ -51,7 +51,8 @@ class CreateSignupEventViewModel @Inject constructor(
         repeatsWeekly: Boolean = false,
         feeUSD: Double? = null,
         paymentLink: String? = null,
-        allowSelfReportPaid: Boolean = false
+        allowSelfReportPaid: Boolean = false,
+        opensHoursBefore: Int = 0
     ) {
         viewModelScope.launch {
             _uiState.update { it.copy(isSaving = true) }
@@ -69,7 +70,8 @@ class CreateSignupEventViewModel @Inject constructor(
                 recurrence = if (repeatsWeekly) "weekly" else null,
                 feeUSD = feeUSD,
                 paymentLink = paymentLink,
-                allowSelfReportPaid = allowSelfReportPaid
+                allowSelfReportPaid = allowSelfReportPaid,
+                opensHoursBefore = opensHoursBefore
             )
             _uiState.update {
                 it.copy(isSaving = false, saveSuccess = result.isSuccess, error = result.exceptionOrNull()?.message)
@@ -95,6 +97,8 @@ fun CreateSignupEventScreen(
     var feeText by remember { mutableStateOf("") }
     var paymentLink by remember { mutableStateOf("") }
     var allowSelfReport by remember { mutableStateOf(false) }
+    var opensHours by remember { mutableIntStateOf(0) }
+    var showOpensMenu by remember { mutableStateOf(false) }
 
     if (uiState.saveSuccess) {
         LaunchedEffect(Unit) { onBack() }
@@ -162,6 +166,25 @@ fun CreateSignupEventScreen(
                 Switch(checked = repeatsWeekly, onCheckedChange = { repeatsWeekly = it })
             }
 
+            // Same choices as iOS; players can't sign up (app or web) before this
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Sign-ups open")
+                Box {
+                    OutlinedButton(onClick = { showOpensMenu = true }) {
+                        Text(SIGNUP_OPENS_CHOICES.first { it.first == opensHours }.second)
+                    }
+                    DropdownMenu(expanded = showOpensMenu, onDismissRequest = { showOpensMenu = false }) {
+                        SIGNUP_OPENS_CHOICES.forEach { (hours, label) ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = { opensHours = hours; showOpensMenu = false })
+                        }
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = feeText,
                 onValueChange = { feeText = it },
@@ -206,7 +229,8 @@ fun CreateSignupEventScreen(
                         repeatsWeekly = repeatsWeekly,
                         feeUSD = feeText.removePrefix("$").trim().toDoubleOrNull(),
                         paymentLink = paymentLink.trim().takeIf { it.isNotBlank() },
-                        allowSelfReportPaid = allowSelfReport
+                        allowSelfReportPaid = allowSelfReport,
+                        opensHoursBefore = opensHours
                     )
                 },
                 enabled = title.isNotBlank() && (capacityText.toIntOrNull() ?: 0) > 0 && !uiState.isSaving,
@@ -233,3 +257,8 @@ fun CreateSignupEventScreen(
         ) { DatePicker(state = datePickerState) }
     }
 }
+
+/** "Sign-ups open" choices in hours before the event, matching the iOS picker. */
+private val SIGNUP_OPENS_CHOICES = listOf(
+    0 to "Right away", 24 to "1 day before", 48 to "2 days before", 72 to "3 days before", 168 to "1 week before"
+)

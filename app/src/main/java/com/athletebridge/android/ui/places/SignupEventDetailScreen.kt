@@ -36,7 +36,9 @@ data class SignupEventDetailUiState(
     val placeId: String = "",
     val isUpdating: Boolean = false,
     val error: String? = null,
-    val info: String? = null
+    val info: String? = null,
+    // Sign-up history; only organizers can read it, so it stays empty for players
+    val history: List<com.athletebridge.android.data.model.SignupHistoryEntry> = emptyList()
 )
 
 @HiltViewModel
@@ -58,6 +60,7 @@ class SignupEventDetailViewModel @Inject constructor(
             ?: auth.currentUser?.displayName ?: "Unknown"
 
     private var observeJob: Job? = null
+    private var historyJob: Job? = null
 
     /** Follows the event live, so sign-ups from the web or other phones show up without reopening the screen. */
     fun load(placeId: String, eventId: String) {
@@ -68,6 +71,12 @@ class SignupEventDetailViewModel @Inject constructor(
             placeRepo.observeEvent(eventId)
                 .catch { e -> _uiState.update { it.copy(isLoading = false, error = e.message) } }
                 .collect { event -> _uiState.update { it.copy(isLoading = false, event = event) } }
+        }
+        historyJob?.cancel()
+        historyJob = viewModelScope.launch {
+            placeRepo.observeHistory(eventId)
+                .catch { /* not an organizer of this event: no history */ }
+                .collect { entries -> _uiState.update { it.copy(history = entries) } }
         }
     }
 
@@ -216,6 +225,12 @@ fun SignupEventDetailScreen(
                                     Text(String.format(Locale.US, "$%.2f per player", fee))
                                 }
                             }
+                            event.signupOpensAt?.takeIf { !event.isSignupOpen() }?.let { opens ->
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Sign-ups open", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(SimpleDateFormat("EEE, MMM d 'at' h:mm a", Locale.getDefault()).format(opens))
+                                }
+                            }
                             if (event.isRecurringWeekly) {
                                 Text(
                                     "Repeats weekly",
@@ -334,6 +349,11 @@ fun SignupEventDetailScreen(
                             }
                         }
                     }
+                    // Organizer: everything that happened to the list, including who withdrew
+                    if (isCreator && uiState.history.isNotEmpty()) {
+                        SignupActivityCard(uiState.history)
+                    }
+
                     if (isCreator && event.isRecurringWeekly) {
                         OutlinedButton(
                             onClick = { viewModel.scheduleNextWeek() },
@@ -364,6 +384,17 @@ fun SignupEventDetailScreen(
                             ) { Text("Leave Waitlist") }
                         }
 
+                        // Locked until the organizer's opening time (the server and rules enforce it too)
+                        !isCreator && !event.isSignupOpen() -> {
+                            val opens = event.signupOpensAt
+                            Text(
+                                if (opens != null) "Sign-ups open " + SimpleDateFormat("EEEE, MMM d 'at' h:mm a", Locale.getDefault()).format(opens)
+                                else "Sign-ups aren't open yet",
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+
                         event.isFull -> {
                             if (event.waitlist.isNotEmpty()) {
                                 Text(
@@ -387,6 +418,38 @@ fun SignupEventDetailScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) { Text("Register") }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SignupActivityCard(history: List<com.athletebridge.android.data.model.SignupHistoryEntry>) {
+    var showAll by remember { mutableStateOf(false) }
+    val shown = if (showAll) history else history.take(8)
+    val withdrew = history.count { it.isWithdrawal }
+    val timeFmt = remember { SimpleDateFormat("EEE MMM d, h:mm a", Locale.getDefault()) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                "Activity" + if (withdrew > 0) " · $withdrew withdrew" else "",
+                fontWeight = FontWeight.SemiBold
+            )
+            shown.forEach { entry ->
+                Column {
+                    Text(
+                        entry.text,
+                        color = if (entry.isWithdrawal || entry.type == "removed") StatusCancelled else MaterialTheme.colorScheme.onSurface
+                    )
+                    entry.at?.let {
+                        Text(timeFmt.format(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            if (history.size > shown.size || showAll) {
+                TextButton(onClick = { showAll = !showAll }) {
+                    Text(if (showAll) "Show less" else "Show all (${history.size})")
                 }
             }
         }
