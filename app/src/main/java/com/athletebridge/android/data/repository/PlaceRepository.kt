@@ -7,6 +7,9 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.Flow
 import java.time.ZoneId
 import java.util.Date
 import javax.inject.Inject
@@ -286,6 +289,27 @@ class PlaceRepository @Inject constructor(
 
     suspend fun fetchEvents(placeId: String): List<SignupEvent> =
         fetchAllEvents().filter { it.placeId == placeId }
+
+    /** Live view of one event: emits again whenever anyone (app or web) changes it; null once deleted. */
+    fun observeEvent(eventId: String): Flow<SignupEvent?> = callbackFlow {
+        val registration = firestore.collection("signupEvents").document(eventId)
+            .addSnapshotListener { snap, error ->
+                if (error != null) { close(error); return@addSnapshotListener }
+                trySend(snap?.data?.let { parseEvent(snap.id, it) })
+            }
+        awaitClose { registration.remove() }
+    }
+
+    /** Live list of a club's events, soonest first. */
+    fun observeEvents(placeId: String): Flow<List<SignupEvent>> = callbackFlow {
+        val registration = firestore.collection("signupEvents").whereEqualTo("placeId", placeId)
+            .addSnapshotListener { snap, error ->
+                if (error != null) { close(error); return@addSnapshotListener }
+                val events = snap?.documents.orEmpty().mapNotNull { doc -> doc.data?.let { parseEvent(doc.id, it) } }
+                trySend(events.sortedBy { it.eventDate ?: java.util.Date(0) })
+            }
+        awaitClose { registration.remove() }
+    }
 
     suspend fun createEvent(
         placeId: String,

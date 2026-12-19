@@ -20,7 +20,9 @@ import com.athletebridge.android.data.repository.PlaceRepository
 import com.athletebridge.android.ui.theme.LogoGreen
 import com.google.firebase.auth.FirebaseAuth
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -52,11 +54,19 @@ class SignupEventsViewModel @Inject constructor(
             ?: coachRepo.fetchCoach(currentUserId)?.name?.takeIf { it.isNotBlank() }
             ?: auth.currentUser?.displayName ?: "Unknown"
 
+    private var observeJob: Job? = null
+    private var observedPlaceId: String? = null
+
+    /** Follows the club's events live, so spot counts stay current while the list is open. */
     fun load(placeId: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
-            val events = placeRepo.fetchEvents(placeId)
-            _uiState.update { it.copy(isLoading = false, events = events) }
+        if (observeJob != null && observedPlaceId == placeId) return
+        observeJob?.cancel()
+        observedPlaceId = placeId
+        _uiState.update { it.copy(isLoading = true) }
+        observeJob = viewModelScope.launch {
+            placeRepo.observeEvents(placeId)
+                .catch { e -> _uiState.update { it.copy(isLoading = false, error = e.message) } }
+                .collect { events -> _uiState.update { it.copy(isLoading = false, events = events) } }
         }
     }
 
@@ -68,17 +78,12 @@ class SignupEventsViewModel @Inject constructor(
                 userName = currentUserName(),
                 userEmail = auth.currentUser?.email ?: ""
             )
-            val events = placeRepo.fetchEvents(placeId)
-            _uiState.update { it.copy(events = events, error = result.exceptionOrNull()?.message) }
+            _uiState.update { it.copy(error = result.exceptionOrNull()?.message) }
         }
     }
 
     fun unregister(placeId: String, eventId: String) {
-        viewModelScope.launch {
-            placeRepo.unregisterFromEvent(eventId, currentUserId)
-            val events = placeRepo.fetchEvents(placeId)
-            _uiState.update { it.copy(events = events) }
-        }
+        viewModelScope.launch { placeRepo.unregisterFromEvent(eventId, currentUserId) }
     }
 }
 
