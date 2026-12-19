@@ -7,19 +7,30 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.graphics.Color
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.athletebridge.android.data.model.ThemePreference
 import androidx.core.content.ContextCompat
 import com.athletebridge.android.DeepLinkBus
 import com.athletebridge.android.service.NotificationService
 import com.athletebridge.android.ui.navigation.AppNavigation
 import com.athletebridge.android.ui.theme.AthleteBridgeTheme
+import com.athletebridge.android.ui.theme.ThemeViewModel
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+
+    private val themeViewModel: ThemeViewModel by viewModels()
 
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -36,8 +47,23 @@ class MainActivity : ComponentActivity() {
         applyFcmDeepLink(intent)
         // Handle app shortcut intents
         handleShortcutIntent(intent)
+        themeViewModel.syncWithAccount()
         setContent {
-            AthleteBridgeTheme {
+            // Null for the moment it takes to read this phone's copy: draw nothing rather than the wrong theme.
+            val preference by themeViewModel.preference.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
+            val dark = when (preference ?: return@setContent) {
+                ThemePreference.SYSTEM -> systemDark
+                ThemePreference.LIGHT -> false
+                ThemePreference.DARK -> true
+            }
+            // Status and navigation bar icons follow the app's theme, not the phone's, so they stay readable.
+            DisposableEffect(dark) {
+                val style = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT) { dark }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                onDispose {}
+            }
+            AthleteBridgeTheme(darkTheme = dark) {
                 AppNavigation()
             }
         }
