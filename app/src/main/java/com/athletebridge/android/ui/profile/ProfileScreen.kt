@@ -29,7 +29,9 @@ import androidx.compose.foundation.BorderStroke
 import com.athletebridge.android.data.model.CoachTier
 import com.athletebridge.android.data.repository.BillingRepository
 import com.athletebridge.android.ui.payments.PaymentsViewModel
+import com.athletebridge.android.data.model.ThemePreference
 import com.athletebridge.android.ui.theme.LogoBlue
+import com.athletebridge.android.ui.theme.ThemeViewModel
 import com.athletebridge.android.ui.theme.LogoGreen
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.launch
@@ -41,9 +43,11 @@ fun ProfileScreen(
     onBlockedUsers: () -> Unit = {},
     onSendFeedback: () -> Unit = {},
     viewModel: ProfileViewModel = hiltViewModel(),
-    paymentsViewModel: PaymentsViewModel = hiltViewModel()
+    paymentsViewModel: PaymentsViewModel = hiltViewModel(),
+    themeViewModel: ThemeViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val themePreference by themeViewModel.preference.collectAsState()
     val paymentsState by paymentsViewModel.uiState.collectAsState()
     val context = LocalContext.current
     // LocalContext may be a ContextThemeWrapper rather than the Activity itself —
@@ -686,6 +690,14 @@ fun ProfileScreen(
                     Text("Save Profile", fontWeight = FontWeight.SemiBold)
                 }
 
+                // Appearance: saved to the user's profile, so it needs one to exist.
+                if (isEditMode) {
+                    AppearancePicker(
+                        selected = themePreference ?: ThemePreference.SYSTEM,
+                        onSelect = { themeViewModel.setPreference(it, isCoach) }
+                    )
+                }
+
                 OutlinedButton(
                     onClick = onSendFeedback,
                     modifier = Modifier.fillMaxWidth()
@@ -1167,5 +1179,47 @@ private fun SubscriptionTierCard(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AppearancePicker(
+    selected: ThemePreference,
+    onSelect: (ThemePreference) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Appearance", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        val options = ThemePreference.entries
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            options.forEachIndexed { index, option ->
+                SegmentedButton(
+                    selected = option == selected,
+                    onClick = { onSelect(option) },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+                    icon = {
+                        SegmentedButtonDefaults.Icon(active = option == selected) {
+                            Icon(
+                                when (option) {
+                                    ThemePreference.SYSTEM -> Icons.Default.Smartphone
+                                    ThemePreference.LIGHT -> Icons.Default.LightMode
+                                    ThemePreference.DARK -> Icons.Default.DarkMode
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(SegmentedButtonDefaults.IconSize)
+                            )
+                        }
+                    }
+                ) {
+                    Text(option.label)
+                }
+            }
+        }
+        Text(
+            if (selected == ThemePreference.SYSTEM) "Follows your phone's light or dark setting."
+            else "Saved to your profile.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
