@@ -510,36 +510,49 @@ class PlaceRepository @Inject constructor(
         }
     }
 
-    /** Move the earliest-joined waitlist entry into signups when capacity allows, and notify them. */
-    private suspend fun promoteFromWaitlist(eventId: String) {
-        try {
+    /**
+     * Fill every open spot from the waitlist, earliest first, in one transaction (as the web admin does),
+     * then notify each promoted app user. Returns how many moved up.
+     */
+    private suspend fun promoteFromWaitlist(eventId: String): Int {
+        return try {
             val ref = firestore.collection("signupEvents").document(eventId)
-            val data = ref.get().await().data ?: return
-            val count = (data["signupCount"] as? Number)?.toInt() ?: 0
-            val max = (data["maxSignups"] as? Number)?.toInt() ?: 0
-            if (count >= max) return
-            val first = (data["waitlist"] as? Map<*, *>)?.entries?.mapNotNull { (k, v) ->
-                val key = k as? String ?: return@mapNotNull null
-                val info = v as? Map<*, *> ?: return@mapNotNull null
-                val joined = (info["joinedAt"] as? Timestamp)?.toDate() ?: java.util.Date(0)
-                Triple(key, info, joined)
-            }?.minByOrNull { it.third } ?: return
+            val (moved, data) = firestore.runTransaction { txn ->
+                val d = txn.get(ref).data ?: return@runTransaction Pair(emptyList<Map<*, *>>(), emptyMap<String, Any>())
+                var count = (d["signupCount"] as? Number)?.toInt() ?: 0
+                val max = (d["maxSignups"] as? Number)?.toInt() ?: 0
+                val queue = (d["waitlist"] as? Map<*, *>)?.entries?.mapNotNull { (k, v) ->
+                    val key = k as? String ?: return@mapNotNull null
+                    val info = v as? Map<*, *> ?: return@mapNotNull null
+                    Triple(key, info, (info["joinedAt"] as? Timestamp)?.toDate() ?: java.util.Date(0))
+                }?.sortedBy { it.third }.orEmpty()
 
-            ref.update(mapOf(
-                "waitlist.${first.first}" to FieldValue.delete(),
-                "signups.${first.first}" to mapOf(
-                    "name" to (first.second["name"] ?: ""),
-                    "email" to (first.second["email"] ?: ""),
-                    "userId" to first.second["userId"],
-                    "signedUpAt" to Timestamp.now(),
-                    "paid" to false
-                ),
-                "signupCount" to FieldValue.increment(1)
-            )).await()
+                val update = mutableMapOf<String, Any>()
+                val promoted = mutableListOf<Map<*, *>>()
+                for ((key, info) in queue) {
+                    if (count >= max) break
+                    update["waitlist.$key"] = FieldValue.delete()
+                    update["signups.$key"] = mapOf(
+                        "name" to (info["name"] ?: ""),
+                        "email" to (info["email"] ?: ""),
+                        "userId" to info["userId"],
+                        "signedUpAt" to Timestamp.now(),
+                        "paid" to false
+                    )
+                    count++
+                    promoted += info
+                }
+                if (promoted.isNotEmpty()) {
+                    update["signupCount"] = FieldValue.increment(promoted.size.toLong())
+                    txn.update(ref, update)
+                }
+                Pair(promoted.toList(), d)
+            }.await()
 
-            val promotedUserId = first.second["userId"] as? String
-            if (!promotedUserId.isNullOrEmpty()) {
-                val title = data["title"] as? String ?: "an event"
+            val title = data["title"] as? String ?: "an event"
+            for (info in moved) {
+                val promotedUserId = info["userId"] as? String
+                if (promotedUserId.isNullOrEmpty()) continue
                 firestore.collection("pendingNotifications").document(promotedUserId)
                     .collection("notifications").add(mapOf(
                         "title" to "You're in!",
@@ -551,7 +564,10 @@ class PlaceRepository @Inject constructor(
                         "delivered" to false
                     )).await()
             }
-        } catch (_: Exception) {}
+            moved.size
+        } catch (_: Exception) {
+            0
+        }
     }
 
     suspend fun toggleSignupPaid(eventId: String, signupId: String, paid: Boolean): Result<Unit> {
@@ -568,6 +584,8 @@ class PlaceRepository @Inject constructor(
         return try {
             firestore.collection("signupEvents").document(eventId)
                 .update("maxSignups", newMax).await()
+            // Extra spots go to the waitlist first, as on the web admin
+            promoteFromWaitlist(eventId)
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
