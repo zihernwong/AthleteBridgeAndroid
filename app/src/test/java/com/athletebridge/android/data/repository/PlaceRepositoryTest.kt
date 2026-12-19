@@ -9,6 +9,7 @@ import com.athletebridge.android.testutil.localHour
 import com.athletebridge.android.testutil.ts
 import com.athletebridge.android.testutil.withDefaults
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -137,6 +138,49 @@ class PlaceRepositoryTest {
         assertEquals(1, event.signupCount)
         val note = fake.docsIn("pendingNotifications/u2/notifications").values.single()
         assertEquals("event_waitlist_promoted", note["type"])
+    }
+
+    @Test
+    fun `raising capacity moves as many waitlisters up as fit, earliest first, and notifies each`() = runBlocking {
+        seedEvent(
+            max = 1,
+            signups = mapOf("k1" to entry("u1", 1_000)),
+            waitlist = mapOf("c" to entry("u4", 4_000), "a" to entry("u2", 2_000), "b" to entry("u3", 3_000))
+        )
+        repo.updateEventCapacity("e1", 3).getOrThrow()
+        val event = repo.fetchEvents("p1").single()
+        assertEquals(3, event.maxSignups)
+        assertEquals(3, event.signupCount)
+        assertEquals(setOf("u1", "u2", "u3"), event.signups.map { it.userId }.toSet())
+        assertEquals(listOf("u4"), event.waitlist.map { it.userId })
+        assertEquals(1, fake.docsIn("pendingNotifications/u2/notifications").size)
+        assertEquals(1, fake.docsIn("pendingNotifications/u3/notifications").size)
+        assertTrue(fake.docsIn("pendingNotifications/u4/notifications").isEmpty())
+    }
+
+    @Test
+    fun `lowering capacity promotes nobody`() = runBlocking {
+        seedEvent(max = 2, signups = mapOf("k1" to entry("u1", 1)), waitlist = mapOf("a" to entry("u2", 2)))
+        repo.updateEventCapacity("e1", 1).getOrThrow()
+        val event = repo.fetchEvents("p1").single()
+        assertEquals(1, event.signupCount)
+        assertEquals(listOf("u2"), event.waitlist.map { it.userId })
+    }
+
+    @Test
+    fun `observing an event emits it parsed`() = runBlocking {
+        seedEvent(signups = mapOf("k1" to entry("u1", 1)))
+        val event = repo.observeEvent("e1").first()!!
+        assertEquals("Open Play", event.title)
+        assertEquals(listOf("u1"), event.signups.map { it.userId })
+    }
+
+    @Test
+    fun `observing a club's events keeps only that club, soonest first`() = runBlocking {
+        fake.seed("signupEvents/later", mapOf("title" to "Later", "placeId" to "p1", "eventDate" to ts(Date(eventDate.time + 86_400_000))))
+        fake.seed("signupEvents/sooner", mapOf("title" to "Sooner", "placeId" to "p1", "eventDate" to ts(eventDate)))
+        fake.seed("signupEvents/other", mapOf("title" to "Other club", "placeId" to "p2", "eventDate" to ts(eventDate)))
+        assertEquals(listOf("Sooner", "Later"), repo.observeEvents("p1").first().map { it.title })
     }
 
     @Test

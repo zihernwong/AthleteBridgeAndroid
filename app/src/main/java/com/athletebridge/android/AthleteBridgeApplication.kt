@@ -14,6 +14,7 @@ class AthleteBridgeApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         FirebaseApp.initializeApp(this)
+        useFirebaseEmulators()
 
         // Crashlytics — disable collection in debug builds
         FirebaseCrashlytics.getInstance().isCrashlyticsCollectionEnabled = !BuildConfig.DEBUG
@@ -21,6 +22,16 @@ class AthleteBridgeApplication : Application() {
         createNotificationChannels()
 
         setupAppShortcuts(this)
+    }
+
+    /** Debug builds made with -PfirebaseEmulatorHost=… talk to local emulators instead of production. */
+    private fun useFirebaseEmulators() {
+        val host = BuildConfig.FIREBASE_EMULATOR_HOST
+        if (!BuildConfig.DEBUG || host.isEmpty()) return
+        Log.w("AthleteBridge", "Using Firebase emulators at $host")
+        com.google.firebase.auth.FirebaseAuth.getInstance().useEmulator(host, 9099)
+        com.google.firebase.firestore.FirebaseFirestore.getInstance().useEmulator(host, 8085)
+        com.google.firebase.storage.FirebaseStorage.getInstance().useEmulator(host, 9199)
     }
 
     private fun createNotificationChannels() {

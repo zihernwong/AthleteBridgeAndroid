@@ -1,8 +1,10 @@
 package com.athletebridge.android.ui.places
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -16,7 +18,9 @@ import com.athletebridge.android.data.model.SignupEvent
 import com.athletebridge.android.data.repository.PlaceRepository
 import com.google.firebase.auth.FirebaseAuth
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -53,109 +57,50 @@ class SignupEventDetailViewModel @Inject constructor(
             ?: coachRepo.fetchCoach(currentUserId)?.name?.takeIf { it.isNotBlank() }
             ?: auth.currentUser?.displayName ?: "Unknown"
 
+    private var observeJob: Job? = null
+
+    /** Follows the event live, so sign-ups from the web or other phones show up without reopening the screen. */
     fun load(placeId: String, eventId: String) {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, placeId = placeId) }
-            val events = placeRepo.fetchEvents(placeId)
-            val event = events.find { it.id == eventId }
-            _uiState.update { it.copy(isLoading = false, event = event) }
+        if (observeJob != null && _uiState.value.placeId == placeId && _uiState.value.event?.id == eventId) return
+        observeJob?.cancel()
+        _uiState.update { it.copy(isLoading = true, placeId = placeId) }
+        observeJob = viewModelScope.launch {
+            placeRepo.observeEvent(eventId)
+                .catch { e -> _uiState.update { it.copy(isLoading = false, error = e.message) } }
+                .collect { event -> _uiState.update { it.copy(isLoading = false, event = event) } }
         }
     }
 
-    fun register() {
-        val placeId = _uiState.value.placeId
+    /** Runs a change; the live listener brings the updated event back. */
+    private fun act(block: suspend (eventId: String) -> Result<*>) {
         val eventId = _uiState.value.event?.id ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isUpdating = true) }
-            val result = placeRepo.registerForEvent(
-                eventId = eventId,
-                userId = currentUserId,
-                userName = currentUserName(),
-                userEmail = auth.currentUser?.email ?: ""
-            )
-            val events = placeRepo.fetchEvents(placeId)
-            val event = events.find { it.id == eventId }
-            _uiState.update {
-                it.copy(isUpdating = false, event = event, error = result.exceptionOrNull()?.message)
-            }
+            _uiState.update { it.copy(isUpdating = true, error = null) }
+            val result = block(eventId)
+            _uiState.update { it.copy(isUpdating = false, error = result.exceptionOrNull()?.message) }
         }
     }
 
-    fun unregister() {
-        val placeId = _uiState.value.placeId
-        val eventId = _uiState.value.event?.id ?: return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isUpdating = true) }
-            placeRepo.unregisterFromEvent(eventId, currentUserId)
-            val events = placeRepo.fetchEvents(placeId)
-            val event = events.find { it.id == eventId }
-            _uiState.update { it.copy(isUpdating = false, event = event) }
-        }
+    fun register() = act { id ->
+        placeRepo.registerForEvent(id, currentUserId, currentUserName(), auth.currentUser?.email ?: "")
     }
 
-    fun joinWaitlist() {
-        val placeId = _uiState.value.placeId
-        val eventId = _uiState.value.event?.id ?: return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isUpdating = true) }
-            val result = placeRepo.joinWaitlist(
-                eventId = eventId,
-                userId = currentUserId,
-                userName = currentUserName(),
-                userEmail = auth.currentUser?.email ?: ""
-            )
-            val events = placeRepo.fetchEvents(placeId)
-            val event = events.find { it.id == eventId }
-            _uiState.update {
-                it.copy(isUpdating = false, event = event, error = result.exceptionOrNull()?.message)
-            }
-        }
+    fun unregister() = act { id -> placeRepo.unregisterFromEvent(id, currentUserId) }
+
+    fun joinWaitlist() = act { id ->
+        placeRepo.joinWaitlist(id, currentUserId, currentUserName(), auth.currentUser?.email ?: "")
     }
 
-    fun leaveWaitlist() {
-        val placeId = _uiState.value.placeId
-        val eventId = _uiState.value.event?.id ?: return
-        viewModelScope.launch {
-            _uiState.update { it.copy(isUpdating = true) }
-            placeRepo.leaveWaitlist(eventId, currentUserId)
-            val events = placeRepo.fetchEvents(placeId)
-            val event = events.find { it.id == eventId }
-            _uiState.update { it.copy(isUpdating = false, event = event) }
-        }
-    }
+    fun leaveWaitlist() = act { id -> placeRepo.leaveWaitlist(id, currentUserId) }
 
     /** Player marks their own signup as paid — pending organizer confirmation. */
-    fun selfReportPaid() {
-        val placeId = _uiState.value.placeId
-        val eventId = _uiState.value.event?.id ?: return
-        viewModelScope.launch {
-            placeRepo.selfReportPaid(eventId, currentUserId)
-            val events = placeRepo.fetchEvents(placeId)
-            _uiState.update { it.copy(event = events.find { e -> e.id == eventId }) }
-        }
-    }
+    fun selfReportPaid() = act { id -> placeRepo.selfReportPaid(id, currentUserId) }
 
     /** Organizer setting: whether players may mark themselves paid. */
-    fun setAllowSelfReport(allowed: Boolean) {
-        val placeId = _uiState.value.placeId
-        val eventId = _uiState.value.event?.id ?: return
-        viewModelScope.launch {
-            placeRepo.setAllowSelfReport(eventId, allowed)
-            val events = placeRepo.fetchEvents(placeId)
-            _uiState.update { it.copy(event = events.find { e -> e.id == eventId }) }
-        }
-    }
+    fun setAllowSelfReport(allowed: Boolean) = act { id -> placeRepo.setAllowSelfReport(id, allowed) }
 
     /** Creator: toggle whether an attendee has paid the event fee. */
-    fun togglePaid(signupId: String, paid: Boolean) {
-        val placeId = _uiState.value.placeId
-        val eventId = _uiState.value.event?.id ?: return
-        viewModelScope.launch {
-            placeRepo.toggleSignupPaid(eventId, signupId, paid)
-            val events = placeRepo.fetchEvents(placeId)
-            _uiState.update { it.copy(event = events.find { e -> e.id == eventId }) }
-        }
-    }
+    fun togglePaid(signupId: String, paid: Boolean) = act { id -> placeRepo.toggleSignupPaid(id, signupId, paid) }
 
     /** Creator: roll a weekly event forward one week with a fresh signup list. */
     fun scheduleNextWeek() {
@@ -199,6 +144,15 @@ fun SignupEventDetailScreen(
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
+                },
+                actions = {
+                    // Share the public sign-up link (works without the app), as on iOS and the web admin
+                    uiState.event?.let { event ->
+                        val context = androidx.compose.ui.platform.LocalContext.current
+                        IconButton(onClick = { context.startActivity(shareEventIntent(event)) }) {
+                            Icon(Icons.Default.Share, contentDescription = "Share sign-up link")
+                        }
+                    }
                 }
             )
         }
@@ -221,6 +175,8 @@ fun SignupEventDetailScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(padding)
+                        // Long attendee lists (and the organizer buttons below them) must be reachable
+                        .verticalScroll(androidx.compose.foundation.rememberScrollState())
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
@@ -436,3 +392,26 @@ fun SignupEventDetailScreen(
         }
     }
 }
+
+/** Share sheet text for an event: title, date, spots left and the public sign-up link. */
+internal fun shareEventText(event: SignupEvent): String = buildString {
+    append(event.title)
+    event.eventDate?.let { append(" · ").append(SimpleDateFormat("EEE, MMM d 'at' h:mm a", Locale.US).format(it)) }
+    if (event.placeName.isNotBlank()) append("\n").append(event.placeName)
+    event.feeUSD?.takeIf { it > 0 }?.let { append("\n").append(String.format(Locale.US, "$%.2f per player", it)) }
+    if (event.maxSignups > 0) {
+        val left = (event.maxSignups - event.signupCount).coerceAtLeast(0)
+        append("\n").append(if (left == 0) "Full — join the waitlist in the app" else "$left of ${event.maxSignups} spots left")
+    }
+    append("\nSign up: ").append(event.shareURL)
+}
+
+private fun shareEventIntent(event: SignupEvent): android.content.Intent =
+    android.content.Intent.createChooser(
+        android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_SUBJECT, event.title)
+            putExtra(android.content.Intent.EXTRA_TEXT, shareEventText(event))
+        },
+        "Share sign-up link"
+    )

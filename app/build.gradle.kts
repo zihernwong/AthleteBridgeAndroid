@@ -40,7 +40,14 @@ android {
     }
 
     buildTypes {
+        // Debug builds can point at local Firebase emulators for demos and testing:
+        // ./gradlew installDebug -PfirebaseEmulatorHost=10.0.2.2   (empty = real Firebase)
+        debug {
+            buildConfigField("String", "FIREBASE_EMULATOR_HOST",
+                "\"${project.findProperty("firebaseEmulatorHost") ?: ""}\"")
+        }
         release {
+            buildConfigField("String", "FIREBASE_EMULATOR_HOST", "\"\"")
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("release")
