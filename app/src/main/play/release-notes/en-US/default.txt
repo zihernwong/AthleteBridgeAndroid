@@ -1,8 +1,8 @@
 Thanks for your feedback! This update acts on it:
-• New: Light or Dark mode in Profile > Appearance
-• Fixed: tab names at the bottom of the screen now line up on all phones
+• Sign-up events: details now scroll and update live
+• Share an event's sign-up link from the event screen
+• Sign-ups stay closed until the organizer's opening time
+• Organizers see an Activity log: who joined, withdrew or paid
+• Raising an event's capacity moves people up from the waitlist
+• Light or Dark mode in Profile > Appearance
 • Send Feedback in Profile: tell us what to fix or add
-• Report or block people from chats, profiles, reviews and listings
-• Your first message to a new coach or player is no longer lost
-• iPhone reviews show here; stringers made here show on iPhone
-• Rescheduled group sessions ask everyone to confirm the new time

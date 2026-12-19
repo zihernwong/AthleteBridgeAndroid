@@ -5,6 +5,7 @@ import com.athletebridge.android.data.model.PlaceToPlay
 import com.athletebridge.android.data.model.SignupEvent
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.channels.awaitClose
@@ -17,7 +18,9 @@ import javax.inject.Singleton
 
 @Singleton
 class PlaceRepository @Inject constructor(
-    private val firestore: FirebaseFirestore
+    private val firestore: FirebaseFirestore,
+    // Who is acting, for the sign-up history marker; null in tests that don't care
+    private val auth: FirebaseAuth? = null
 ) {
     companion object {
         /** Settings carried into next week's occurrence — the same list the server's rollWeeklySignupEvents copies. */
@@ -272,6 +275,58 @@ class PlaceRepository @Inject constructor(
     }
 
     // ── Signup Events ─────────────────────────────────────────────────────────
+
+    /**
+     * "Who did this" marker written with each sign-up change; the logSignupHistory Cloud Function reads it
+     * to tell a player withdrawing from an organizer removing them. Empty when nobody is signed in.
+     */
+    private fun marker(action: String, key: String? = null): Map<String, Any> {
+        val uid = auth?.currentUser?.uid ?: return emptyMap()
+        return mapOf("lastChange" to mapOf(
+            "by" to uid, "action" to action, "key" to key, "at" to FieldValue.serverTimestamp()
+        ))
+    }
+
+    /** When sign-ups open for raw event data (opensAt, else opensHoursBefore the event), or null = already open. */
+    private fun opensAt(data: Map<String, Any?>): java.util.Date? {
+        (data["opensAt"] as? Timestamp)?.let { return it.toDate() }
+        val hours = (data["opensHoursBefore"] as? Number)?.toLong() ?: 0L
+        val date = ((data["eventDate"] ?: data["date"]) as? Timestamp)?.toDate() ?: return null
+        return if (hours > 0) java.util.Date(date.time - hours * 3_600_000L) else null
+    }
+
+    private fun checkOpen(data: Map<String, Any?>) {
+        val opens = opensAt(data) ?: return
+        if (java.util.Date().before(opens)) {
+            throw IllegalStateException("Sign-ups open " +
+                java.text.SimpleDateFormat("EEE, MMM d 'at' h:mm a", java.util.Locale.US).format(opens))
+        }
+    }
+
+    /** The event's sign-up history (written by the logSignupHistory function), newest first. Organizers only. */
+    fun observeHistory(eventId: String): Flow<List<com.athletebridge.android.data.model.SignupHistoryEntry>> = callbackFlow {
+        val registration = firestore.collection("signupEvents").document(eventId).collection("history")
+            .addSnapshotListener { snap, error ->
+                if (error != null) { close(error); return@addSnapshotListener }
+                val entries = snap?.documents.orEmpty().mapNotNull { doc ->
+                    val d = doc.data ?: return@mapNotNull null
+                    com.athletebridge.android.data.model.SignupHistoryEntry(
+                        id = doc.id,
+                        type = d["type"] as? String ?: return@mapNotNull null,
+                        name = d["name"] as? String ?: "",
+                        email = d["email"] as? String ?: "",
+                        source = d["source"] as? String,
+                        from = (d["from"] as? Number)?.toInt(),
+                        to = (d["to"] as? Number)?.toInt(),
+                        at = (d["at"] as? Timestamp)?.toDate(),
+                        seq = (d["seq"] as? Number)?.toInt() ?: 0
+                    )
+                }
+                trySend(entries.sortedWith(compareByDescending<com.athletebridge.android.data.model.SignupHistoryEntry> { it.at }
+                    .thenByDescending { it.seq }))
+            }
+        awaitClose { registration.remove() }
+    }
     // Events live in the root "signupEvents" collection with iOS field names
     // (eventDate, maxSignups, signupCount, signups map) so both apps see the same data.
 
@@ -323,7 +378,9 @@ class PlaceRepository @Inject constructor(
         recurrence: String? = null,
         feeUSD: Double? = null,
         paymentLink: String? = null,
-        allowSelfReportPaid: Boolean = false
+        allowSelfReportPaid: Boolean = false,
+        // Sign-ups open this many hours before the event (0 = right away), as on iOS and the web admin
+        opensHoursBefore: Int = 0
     ): Result<Unit> {
         return try {
             val data = mutableMapOf<String, Any>(
@@ -345,6 +402,7 @@ class PlaceRepository @Inject constructor(
             if (feeUSD != null && feeUSD > 0) data["feeUSD"] = feeUSD
             if (!paymentLink.isNullOrBlank()) data["paymentLink"] = paymentLink
             if (allowSelfReportPaid) data["allowSelfReportPaid"] = true
+            if (opensHoursBefore > 0) data["opensHoursBefore"] = opensHoursBefore
             firestore.collection("signupEvents").add(data).await()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -423,6 +481,7 @@ class PlaceRepository @Inject constructor(
                 val data = snap.data ?: throw IllegalStateException("Event not found")
                 val count = (data["signupCount"] as? Number)?.toInt() ?: 0
                 val max = (data["maxSignups"] as? Number)?.toInt() ?: 0
+                checkOpen(data)
                 if (count >= max) throw IllegalStateException("This event is full")
                 val existing = (data["signups"] as? Map<*, *>)?.values?.any {
                     ((it as? Map<*, *>)?.get("userId") as? String) == userId
@@ -438,7 +497,7 @@ class PlaceRepository @Inject constructor(
                         "paid" to false
                     ),
                     "signupCount" to FieldValue.increment(1)
-                ))
+                ) + marker("signed_up", key))
             }.await()
             Result.success(Unit)
         } catch (e: Exception) {
@@ -454,7 +513,7 @@ class PlaceRepository @Inject constructor(
             val signupKey = (doc.data?.get("signups") as? Map<*, *>)?.entries?.firstOrNull { (_, v) ->
                 ((v as? Map<*, *>)?.get("userId") as? String) == userId
             }?.key as? String ?: return Result.failure(IllegalStateException("Signup not found"))
-            removeSignup(eventId, signupKey)
+            removeSignup(eventId, signupKey, action = "withdrew")
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -462,13 +521,13 @@ class PlaceRepository @Inject constructor(
 
     /** Contact removes any signup by its map key (matches iOS removeSignupFromEvent).
      *  When a spot opens up, the first person on the waitlist is promoted automatically. */
-    suspend fun removeSignup(eventId: String, signupId: String): Result<Unit> {
+    suspend fun removeSignup(eventId: String, signupId: String, action: String = "removed"): Result<Unit> {
         return try {
             firestore.collection("signupEvents").document(eventId).update(
                 mapOf(
                     "signups.$signupId" to FieldValue.delete(),
                     "signupCount" to FieldValue.increment(-1)
-                )
+                ) + marker(action, signupId)
             ).await()
             promoteFromWaitlist(eventId)
             Result.success(Unit)
@@ -481,15 +540,17 @@ class PlaceRepository @Inject constructor(
 
     suspend fun joinWaitlist(eventId: String, userId: String, userName: String, userEmail: String): Result<Unit> {
         return try {
+            val ref = firestore.collection("signupEvents").document(eventId)
+            ref.get().await().data?.let { checkOpen(it) }
             val key = java.util.UUID.randomUUID().toString()
-            firestore.collection("signupEvents").document(eventId).update(
-                "waitlist.$key", mapOf(
+            ref.update(mapOf(
+                "waitlist.$key" to mapOf(
                     "name" to userName,
                     "email" to userEmail,
                     "userId" to userId,
                     "joinedAt" to Timestamp.now()
                 )
-            ).await()
+            ) + marker("joined_waitlist", key)).await()
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
@@ -503,7 +564,7 @@ class PlaceRepository @Inject constructor(
                 ((v as? Map<*, *>)?.get("userId") as? String) == userId
             }?.key as? String ?: return Result.success(Unit)
             firestore.collection("signupEvents").document(eventId)
-                .update("waitlist.$key", FieldValue.delete()).await()
+                .update(mapOf<String, Any>("waitlist.$key" to FieldValue.delete()) + marker("left_waitlist", key)).await()
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
@@ -544,7 +605,7 @@ class PlaceRepository @Inject constructor(
                 }
                 if (promoted.isNotEmpty()) {
                     update["signupCount"] = FieldValue.increment(promoted.size.toLong())
-                    txn.update(ref, update)
+                    txn.update(ref, update + marker("promoted"))
                 }
                 Pair(promoted.toList(), d)
             }.await()
@@ -573,7 +634,7 @@ class PlaceRepository @Inject constructor(
     suspend fun toggleSignupPaid(eventId: String, signupId: String, paid: Boolean): Result<Unit> {
         return try {
             firestore.collection("signupEvents").document(eventId)
-                .update("signups.$signupId.paid", paid).await()
+                .update(mapOf<String, Any>("signups.$signupId.paid" to paid) + marker(if (paid) "paid" else "unpaid", signupId)).await()
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
@@ -583,7 +644,7 @@ class PlaceRepository @Inject constructor(
     suspend fun updateEventCapacity(eventId: String, newMax: Int): Result<Unit> {
         return try {
             firestore.collection("signupEvents").document(eventId)
-                .update("maxSignups", newMax).await()
+                .update(mapOf<String, Any>("maxSignups" to newMax) + marker("capacity")).await()
             // Extra spots go to the waitlist first, as on the web admin
             promoteFromWaitlist(eventId)
             Result.success(Unit)
@@ -686,7 +747,9 @@ class PlaceRepository @Inject constructor(
             recurrence = data["recurrence"] as? String,
             feeUSD = (data["feeUSD"] as? Number)?.toDouble(),
             paymentLink = data["paymentLink"] as? String,
-            allowSelfReportPaid = data["allowSelfReportPaid"] as? Boolean ?: false
+            allowSelfReportPaid = data["allowSelfReportPaid"] as? Boolean ?: false,
+            opensAt = (data["opensAt"] as? Timestamp)?.toDate(),
+            opensHoursBefore = (data["opensHoursBefore"] as? Number)?.toInt() ?: 0
         )
     }
 
@@ -698,7 +761,10 @@ class PlaceRepository @Inject constructor(
                 ((v as? Map<*, *>)?.get("userId") as? String) == userId
             }?.key as? String ?: return Result.failure(IllegalStateException("Signup not found"))
             firestore.collection("signupEvents").document(eventId)
-                .update("signups.$signupKey.selfPaid", true).await()
+                .update(mapOf<String, Any>(
+                    "signups.$signupKey.selfPaid" to true,
+                    "signups.$signupKey.selfPaidAt" to FieldValue.serverTimestamp()
+                ) + marker("reported_paid", signupKey)).await()
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
