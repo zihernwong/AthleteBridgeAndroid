@@ -1,8 +1,6 @@
 Thanks for your feedback! This update acts on it:
-• Sign-up events: details now scroll and update live
-• Share an event's sign-up link from the event screen
+• Share sign-up events on Facebook: the post text is copied for you and the link shows the event's date, place and spots left
+• Share menu on events: Facebook, any app, or copy the link
 • Sign-ups stay closed until the organizer's opening time
 • Organizers see an Activity log: who joined, withdrew or paid
-• Raising an event's capacity moves people up from the waitlist
-• Light or Dark mode in Profile > Appearance
-• Send Feedback in Profile: tell us what to fix or add
+• Event details scroll and update live
