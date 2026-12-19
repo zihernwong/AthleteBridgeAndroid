@@ -183,6 +183,60 @@ class PlaceRepositoryTest {
         assertEquals(listOf("Sooner", "Later"), repo.observeEvents("p1").first().map { it.title })
     }
 
+    // ── Opening time and the history marker ────────────────────────────────
+
+    private fun signedInAs(uid: String): com.google.firebase.auth.FirebaseAuth {
+        val user = io.mockk.mockk<com.google.firebase.auth.FirebaseUser> { io.mockk.every { this@mockk.uid } returns uid }
+        return io.mockk.mockk { io.mockk.every { currentUser } returns user }
+    }
+
+    @Test
+    fun `signing up or wait-listing before sign-ups open is refused`() = runBlocking {
+        fake.seed("signupEvents/e1", mapOf("title" to "Open Play", "placeId" to "p1", "maxSignups" to 2L, "signupCount" to 0L,
+            "eventDate" to Timestamp(Date(System.currentTimeMillis() + 10 * 86_400_000L)), "opensHoursBefore" to 48L))
+        val r = repo.registerForEvent("e1", "u1", "Alex", "a@x.test")
+        assertTrue(r.isFailure)
+        assertTrue(r.exceptionOrNull()!!.message!!.startsWith("Sign-ups open"))
+        assertTrue(repo.joinWaitlist("e1", "u1", "Alex", "a@x.test").isFailure)
+        assertEquals(0, repo.fetchEvents("p1").single().signupCount)
+    }
+
+    @Test
+    fun `an exact opening time in the past lets people sign up`() = runBlocking {
+        fake.seed("signupEvents/e1", mapOf("title" to "Open Play", "placeId" to "p1", "maxSignups" to 2L, "signupCount" to 0L,
+            "eventDate" to Timestamp(Date(System.currentTimeMillis() + 86_400_000L)), "opensAt" to Timestamp(Date(System.currentTimeMillis() - 60_000L))))
+        repo.registerForEvent("e1", "u1", "Alex", "a@x.test").getOrThrow()
+        assertEquals(1, repo.fetchEvents("p1").single().signupCount)
+    }
+
+    @Test
+    fun `withdrawing tags the write with the player, removing tags the organizer`() = runBlocking {
+        seedEvent(signups = mapOf("k1" to entry("u1", 1), "k2" to entry("u2", 2)))
+        PlaceRepository(fake.instance, signedInAs("u1")).unregisterFromEvent("e1", "u1").getOrThrow()
+        val mine = fake.doc("signupEvents/e1")!!["lastChange"] as Map<*, *>
+        assertEquals(listOf("u1", "withdrew", "k1"), listOf(mine["by"], mine["action"], mine["key"]))
+
+        PlaceRepository(fake.instance, signedInAs("admin")).removeSignup("e1", "k2").getOrThrow()
+        val org = fake.doc("signupEvents/e1")!!["lastChange"] as Map<*, *>
+        assertEquals(listOf("admin", "removed", "k2"), listOf(org["by"], org["action"], org["key"]))
+    }
+
+    @Test
+    fun `reporting payment marks it pending and tags the player`() = runBlocking {
+        seedEvent(signups = mapOf("k1" to entry("u1", 1)))
+        PlaceRepository(fake.instance, signedInAs("u1")).selfReportPaid("e1", "u1").getOrThrow()
+        val doc = fake.doc("signupEvents/e1")!!
+        assertEquals(true, ((doc["signups"] as Map<*, *>)["k1"] as Map<*, *>)["selfPaid"])
+        assertEquals("reported_paid", (doc["lastChange"] as Map<*, *>)["action"])
+    }
+
+    @Test
+    fun `creating an event stores when sign-ups open`() = runBlocking {
+        fake.seed("placesToPlay/p1", mapOf("name" to "Egret"))
+        repo.createEvent("p1", "Egret", "Open Play", null, eventDate, "Court", 8, "admin", opensHoursBefore = 24).getOrThrow()
+        assertEquals(24, repo.fetchEvents("p1").single().opensHoursBefore)
+    }
+
     @Test
     fun `leaving the waitlist removes only your entry`() = runBlocking {
         seedEvent(waitlist = mapOf("a" to entry("u2", 1), "b" to entry("u3", 2)))

@@ -161,6 +161,13 @@ fun EventCard(
                 val spotsText = if (event.isFull) "Full" else "${event.spotsRemaining} spots remaining"
                 Text(spotsText, style = MaterialTheme.typography.bodySmall, color = if (event.isFull) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
+            event.signupOpensAt?.takeIf { !event.isSignupOpen() }?.let { opens ->
+                Text(
+                    "Sign-ups open " + SimpleDateFormat("EEE, MMM d 'at' h:mm a", Locale.getDefault()).format(opens),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+            }
             if (event.isRegistered(currentUserId)) {
                 Text("You're registered", style = MaterialTheme.typography.labelSmall, color = LogoGreen)
             }
